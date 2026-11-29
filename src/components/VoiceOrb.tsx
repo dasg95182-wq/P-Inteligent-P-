@@ -7,6 +7,7 @@ interface VoiceOrbProps {
   voiceName: string;
   wakeLockActive: boolean;
   isListening: boolean;
+  alwaysOnMic: boolean;
   unlimitedTalk: boolean;
   isLowPowerActive: boolean;
   batteryLevel: number | null;
@@ -20,6 +21,7 @@ export function VoiceOrb({
   voiceName,
   wakeLockActive,
   isListening,
+  alwaysOnMic,
   unlimitedTalk,
   isLowPowerActive,
   batteryLevel,
@@ -27,12 +29,18 @@ export function VoiceOrb({
   onTogglePower,
 }: VoiceOrbProps) {
   const statusLabel = (() => {
-    if (!isOn || status === "off") return "Standby · Tap button to turn P.I on";
+    if (!isOn || status === "off") {
+      return alwaysOnMic && isListening
+        ? "Always-On Mic Listening · Call me P anytime"
+        : "Standby · Tap button to turn P.I on";
+    }
     if (status === "waking") return "Waking up · P is saying hi to Goutam";
     if (status === "speaking") return `Speaking · ${voiceName} male voice`;
     if (status === "thinking") return "Thinking · P is working on it";
     if (isListening || status === "listening") {
-      return unlimitedTalk
+      return alwaysOnMic
+        ? "Always-On Mic · Listening hands-free"
+        : unlimitedTalk
         ? "Listening · Unlimited hands-free talk active"
         : "Listening · Call me P anytime";
     }
@@ -42,7 +50,7 @@ export function VoiceOrb({
   })();
 
   const isAnimating =
-    isOn && (status === "speaking" || status === "waking" || isListening || status === "listening");
+    (isOn && (status === "speaking" || status === "waking")) || isListening || status === "listening";
 
   return (
     <div className="flex flex-col items-center justify-center py-6 px-4 rounded-3xl bg-[var(--hud-surface)] border border-white/8 transition-colors duration-500">
@@ -69,7 +77,7 @@ export function VoiceOrb({
             <Loader2 className="w-8 h-8 mb-1.5 animate-spin" />
           ) : status === "speaking" ? (
             <Volume2 className="w-8 h-8 mb-1.5" />
-          ) : isOn && isListening ? (
+          ) : isListening ? (
             <Mic className="w-8 h-8 mb-1.5" />
           ) : (
             <Power className="w-8 h-8 mb-1.5" />
@@ -80,7 +88,7 @@ export function VoiceOrb({
         </button>
       </div>
 
-      {isOn && (status === "speaking" || isListening) && (
+      {(status === "speaking" || isListening) && (
         <div
           aria-hidden="true"
           className="flex items-center justify-center gap-1.5 h-5 mt-3"
@@ -103,6 +111,12 @@ export function VoiceOrb({
         <span>Male voice: {voiceName}</span>
         <span aria-hidden="true">·</span>
         <span>{wakeLockActive ? "Background lock active" : "Background ready"}</span>
+        {alwaysOnMic && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="text-emerald-300">Always-on mic</span>
+          </>
+        )}
         {unlimitedTalk && (
           <>
             <span aria-hidden="true">·</span>

@@ -46,7 +46,8 @@ export type SuggestedActionKind =
   | "save_memory"
   | "play_media"
   | "call"
-  | "open_maps";
+  | "open_maps"
+  | "scan_qr";
 
 export interface SuggestedAction {
   id: string;
@@ -69,6 +70,8 @@ export interface ChatMessage {
   actions?: PhoneAction[];
   memorySaved?: string[];
   suggestedActions?: SuggestedAction[];
+  qrPayload?: string;
+  qrActionTriggered?: boolean;
 }
 
 export interface PeeSettings {
@@ -76,6 +79,7 @@ export interface PeeSettings {
   banterLevel: "playful" | "chill";
   banterIntensity: number;
   continuousListen: boolean;
+  alwaysOnMic?: boolean;
   unlimitedTalk?: boolean;
   lowPowerMode?: LowPowerMode;
   language: "hi" | "en";

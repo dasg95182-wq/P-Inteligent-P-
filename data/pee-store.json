@@ -410,9 +410,129 @@
           "prompt": "P, मेरी अगली मीटिंग या प्लान Google Calendar में शेड्यूल करो।"
         }
       ]
+    },
+    {
+      "id": "msg-fa1d201f-2ba0-449b-9a8c-b0d9868bfb27",
+      "role": "user",
+      "text": "P, scan QR code now",
+      "timestamp": "2026-11-29T11:39:21.525Z"
+    },
+    {
+      "id": "msg-657b06fe-ea8d-4201-b503-91ce85b1c87b",
+      "role": "pee",
+      "text": "बस गौतम, क्यूआर स्कैनर खुल गया है, दिखा भाई क्या स्कैन करना है! जल्दी कर, वैसे ही तू आज पूरे दिन आलस में रहा है।",
+      "emotion": "playful",
+      "timestamp": "2026-11-29T11:39:27.530Z",
+      "qrActionTriggered": true,
+      "suggestedActions": [
+        {
+          "id": "sug-b824b230-3d77-4114-884e-39c0c61994ba",
+          "kind": "auto_reply",
+          "label": "Auto Reply · Bhai",
+          "sublabel": "WhatsApp",
+          "targetName": "Bhai",
+          "appName": "WhatsApp",
+          "prompt": "P, हमारी पिछली बातचीत के हिसाब से Bhai को WhatsApp पर एक सही auto-reply तैयार करके भेजो।"
+        },
+        {
+          "id": "sug-8a90697c-e4bc-41ff-8d0c-a96c31ffc8fe",
+          "kind": "send_message",
+          "label": "Send Message · Bhai",
+          "sublabel": "WhatsApp",
+          "targetName": "Bhai",
+          "appName": "WhatsApp",
+          "prompt": "P, Bhai को WhatsApp पर मैसेज भेजने के लिए तैयार करो।"
+        },
+        {
+          "id": "sug-bf82e331-0be5-4c10-be64-99a56358242b",
+          "kind": "scan_qr",
+          "label": "Scan QR Code",
+          "sublabel": "Camera",
+          "prompt": "P, QR कोड स्कैन करो।"
+        }
+      ]
+    },
+    {
+      "id": "msg-7af7ae42-f1fc-48f9-b1b1-fcea93c51550",
+      "role": "user",
+      "text": "QR स्कैन किया: upi://pay?pa=chai@upi&pn=ChaiPoint&am=20",
+      "timestamp": "2026-11-29T11:39:28.101Z",
+      "qrPayload": "upi://pay?pa=chai@upi&pn=ChaiPoint&am=20"
+    },
+    {
+      "id": "msg-93340acc-967e-4ab4-a286-4217bd02c745",
+      "role": "pee",
+      "text": "गौतम भाई, ये तो चाय-पॉइंट का UPI पेमेंट QR कोड है, यानी तुझे 20 रुपये में चाय पिलाने की तैयारी है। चल अब पेमेंट कर और आलस छोड़कर चाय पी ले, शायद उसके बाद ही तेरी सुस्ती दूर होगी।",
+      "emotion": "playful",
+      "timestamp": "2026-11-29T11:39:29.377Z",
+      "qrPayload": "upi://pay?pa=chai@upi&pn=ChaiPoint&am=20",
+      "actions": [
+        {
+          "id": "act-148fcdf2-2270-4a5c-b82a-d81fcc9c2ff2",
+          "appName": "UPI Payment",
+          "packageName": "com.google.android.apps.nbu.paisa.user",
+          "actionType": "open_app",
+          "summary": "Pay ₹20 to ChaiPoint",
+          "steps": [
+            "Open UPI intent for ChaiPoint",
+            "Verify amount ₹20"
+          ],
+          "uriScheme": "upi://pay?pa=chai@upi&pn=ChaiPoint&am=20",
+          "timestamp": "2026-11-29T11:39:28.101Z"
+        }
+      ],
+      "suggestedActions": [
+        {
+          "id": "sug-d422e6f0-d899-4c58-a85e-2c41f19cf52d",
+          "kind": "schedule_meeting",
+          "label": "Schedule with Bhai",
+          "sublabel": "Calendar",
+          "targetName": "Bhai",
+          "appName": "Google Calendar",
+          "prompt": "P, Bhai के साथ इस बातचीत के हिसाब से Google Calendar में मीटिंग शेड्यूल करो और मेमोरी में याद रखो।"
+        },
+        {
+          "id": "sug-314015fa-9f44-40dd-901c-8246622f116b",
+          "kind": "auto_reply",
+          "label": "Auto Reply · Bhai",
+          "sublabel": "WhatsApp",
+          "targetName": "Bhai",
+          "appName": "WhatsApp",
+          "prompt": "P, हमारी पिछली बातचीत के हिसाब से Bhai को WhatsApp पर एक सही auto-reply तैयार करके भेजो।"
+        },
+        {
+          "id": "sug-d3be4fce-1c92-42c9-9e00-b3d2d456ae05",
+          "kind": "send_message",
+          "label": "Send Message · Bhai",
+          "sublabel": "WhatsApp",
+          "targetName": "Bhai",
+          "appName": "WhatsApp",
+          "prompt": "P, Bhai को WhatsApp पर मैसेज भेजने के लिए तैयार करो।"
+        },
+        {
+          "id": "sug-3f7f32c2-a003-4729-b121-02460dd27879",
+          "kind": "scan_qr",
+          "label": "Scan QR Code",
+          "sublabel": "Camera",
+          "prompt": "P, QR कोड स्कैन करो।"
+        }
+      ]
     }
   ],
   "actionLogs": [
+    {
+      "id": "act-148fcdf2-2270-4a5c-b82a-d81fcc9c2ff2",
+      "appName": "UPI Payment",
+      "packageName": "com.google.android.apps.nbu.paisa.user",
+      "actionType": "open_app",
+      "summary": "Pay ₹20 to ChaiPoint",
+      "steps": [
+        "Open UPI intent for ChaiPoint",
+        "Verify amount ₹20"
+      ],
+      "uriScheme": "upi://pay?pa=chai@upi&pn=ChaiPoint&am=20",
+      "timestamp": "2026-11-29T11:39:28.101Z"
+    },
     {
       "id": "act-642468e0-1b0c-416f-81d5-146d2c147787",
       "appName": "WhatsApp",
@@ -433,6 +553,7 @@
     "banterLevel": "playful",
     "banterIntensity": 70,
     "continuousListen": true,
+    "alwaysOnMic": true,
     "unlimitedTalk": true,
     "lowPowerMode": "auto",
     "language": "hi",

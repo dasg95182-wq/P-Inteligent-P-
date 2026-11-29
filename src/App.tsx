@@ -5,6 +5,7 @@ import { MemoryVault } from "./components/MemoryVault";
 import { PhoneAppsHub } from "./components/PhoneAppsHub";
 import { SettingsView } from "./components/SettingsView";
 import { AndroidSetupGuide } from "./components/AndroidSetupGuide";
+import { QrScannerModal } from "./components/QrScannerModal";
 import { HUD_PALETTE_META, resolveHudPalettePhase } from "./utils/hudTheme";
 import type {
   AppTab,
@@ -76,6 +77,7 @@ export default function App() {
     banterLevel: "playful",
     banterIntensity: 70,
     continuousListen: true,
+    alwaysOnMic: true,
     unlimitedTalk: true,
     lowPowerMode: "auto",
     language: "hi",
@@ -94,6 +96,7 @@ export default function App() {
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [isRecordingFallback, setIsRecordingFallback] = useState(false);
+  const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const [screenMode, setScreenMode] = useState<"off" | "live" | "hud">("off");
@@ -111,9 +114,11 @@ export default function App() {
       batteryLevel <= 20);
   const unlimitedTalkEnabled =
     settings.unlimitedTalk ?? settings.continuousListen ?? true;
+  const alwaysOnMicEnabled = settings.alwaysOnMic ?? true;
 
   const isOnRef = useRef(false);
   const statusRef = useRef<PeeStatus>("off");
+  const alwaysOnMicRef = useRef(true);
   const unlimitedTalkRef = useRef(true);
   const manualMicPausedRef = useRef(false);
   const micBlockedRef = useRef(false);
@@ -136,6 +141,10 @@ export default function App() {
   useEffect(() => {
     statusRef.current = status;
   }, [status]);
+
+  useEffect(() => {
+    alwaysOnMicRef.current = alwaysOnMicEnabled;
+  }, [alwaysOnMicEnabled]);
 
   useEffect(() => {
     unlimitedTalkRef.current = unlimitedTalkEnabled;
@@ -709,6 +718,11 @@ export default function App() {
       }
       setStatus("thinking");
 
+      const trimmedCommand = text.trim();
+      if (/\b(open|start|launch)?\s*(the\s+)?qr(\s+code)?\s*(scanner|scan)?\b|\bscan\s*(the\s+|a\s+|my\s+)?(qr|barcode)\b|qr\s*(स्कैन|खोल|चला)|स्कैनर\s*खोल/i.test(trimmedCommand)) {
+        setIsQrScannerOpen(true);
+      }
+
       try {
         const timezone =
           Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
@@ -777,6 +791,9 @@ export default function App() {
                 }
                 return [...prev, peeMessage];
               });
+              if (peeMessage.qrActionTriggered) {
+                setIsQrScannerOpen(true);
+              }
               if (Array.isArray(ev.memories)) setMemories(ev.memories as MemoryItem[]);
               if (Array.isArray(ev.actionLogs)) setActionLogs(ev.actionLogs as PhoneAction[]);
               if (ev.settings) setSettings(ev.settings as PeeSettings);
@@ -805,6 +822,7 @@ export default function App() {
             finishPcmStream();
           } else {
             setStatus("idle");
+            resumeUnlimitedListeningRef.current();
           }
         }
       } catch (err) {
@@ -828,6 +846,134 @@ export default function App() {
       stopSpeechOutput,
       unlockAudio,
       uploadedScreen,
+    ]
+  );
+
+  const handleQrDecoded = useCallback(
+    async (qrText: string) => {
+      setIsQrScannerOpen(false);
+      setErrorMsg(null);
+      unlockAudio();
+      stopSpeechOutput();
+      clearStreamingDraft();
+
+      if (streamAbortRef.current) {
+        streamAbortRef.current.abort();
+      }
+      const abortController = new AbortController();
+      streamAbortRef.current = abortController;
+
+      if (!isOnRef.current) {
+        setIsOn(true);
+        isOnRef.current = true;
+      }
+      setStatus("thinking");
+
+      try {
+        const timezone =
+          Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
+        const res = await fetch("/api/pee/qr-scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: abortController.signal,
+          body: JSON.stringify({ qrText, timezone, stream: true }),
+        });
+        if (!res.ok) {
+          const errData = (await res.json()) as { error?: string };
+          throw new Error(errData.error || "Could not analyze QR code.");
+        }
+
+        let latestReplyText = "";
+        let startedPcmStream = false;
+        let audioFinalized = false;
+        await readNdjsonStream(res, {
+          onAudioBatch: (chunks) => {
+            enqueuePcmChunks(chunks);
+            if (!startedPcmStream) {
+              startedPcmStream = true;
+              setStatus("speaking");
+            }
+          },
+          onEvent: async (ev) => {
+            if (ev.type === "error") {
+              throw new Error(String(ev.error || "Could not analyze QR code."));
+            }
+            if (ev.type === "reply_start") {
+              const userMessage = ev.userMessage as ChatMessage;
+              const peeMessageId = String(ev.peeMessageId);
+              setMessages((prev) => [...prev, userMessage]);
+              setStreamingMessage({
+                id: peeMessageId,
+                role: "pee",
+                text: "...",
+                timestamp: new Date().toISOString(),
+              });
+            }
+            if (ev.type === "delta") {
+              const peeMessageId = String(ev.peeMessageId);
+              const partialText = String(ev.text || "");
+              latestReplyText = partialText;
+              scheduleStreamingDelta(peeMessageId, partialText);
+            }
+            if (ev.type === "reply" || ev.type === "single") {
+              const userMessage = ev.userMessage as ChatMessage;
+              const peeMessage = ev.peeMessage as ChatMessage;
+              latestReplyText = peeMessage.text;
+              clearStreamingDraft();
+              setMessages((prev) => {
+                if (ev.type === "single") {
+                  return [...prev, userMessage, peeMessage];
+                }
+                return [...prev, peeMessage];
+              });
+              if (Array.isArray(ev.actionLogs)) setActionLogs(ev.actionLogs as PhoneAction[]);
+            }
+            if (ev.type === "audio_done") {
+              audioFinalized = true;
+              finishPcmStream(ev.ttsWarning as string | null | undefined);
+            }
+            if (ev.type === "audio" || ev.type === "single") {
+              audioFinalized = true;
+              await playMaleAudio(
+                latestReplyText,
+                ev.audioBase64 as string | null | undefined,
+                ev.audioMimeType as string | null | undefined,
+                ev.emotion as VoiceEmotion | undefined,
+                {
+                  allowFetch: false,
+                  warningMessage: ev.ttsWarning as string | null | undefined,
+                }
+              );
+            }
+          },
+        });
+        if (!audioFinalized && isOnRef.current) {
+          if (startedPcmStream) {
+            finishPcmStream();
+          } else {
+            setStatus("idle");
+            resumeUnlimitedListeningRef.current();
+          }
+        }
+      } catch (err) {
+        clearStreamingDraft();
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        const msg = err instanceof Error ? err.message : "Failed to analyze QR code.";
+        setErrorMsg(msg);
+        setStatus(isOnRef.current ? "idle" : "off");
+      }
+    },
+    [
+      clearStreamingDraft,
+      enqueuePcmChunks,
+      finishPcmStream,
+      playMaleAudio,
+      readNdjsonStream,
+      scheduleStreamingDelta,
+      stopSpeechOutput,
+      unlockAudio,
     ]
   );
 
@@ -1041,29 +1187,30 @@ export default function App() {
       rec.onend = () => {
         recognitionRef.current = null;
         setIsListening(false);
-        if (
-          isOnRef.current &&
-          unlimitedTalkRef.current &&
+        const shouldKeepListening =
+          (alwaysOnMicRef.current || (isOnRef.current && unlimitedTalkRef.current)) &&
           !manualMicPausedRef.current &&
           !micBlockedRef.current &&
           statusRef.current !== "speaking" &&
           statusRef.current !== "thinking" &&
-          statusRef.current !== "waking"
-        ) {
+          statusRef.current !== "waking";
+        if (shouldKeepListening) {
           if (micRestartTimerRef.current !== null) {
             window.clearTimeout(micRestartTimerRef.current);
           }
           micRestartTimerRef.current = window.setTimeout(() => {
             micRestartTimerRef.current = null;
             resumeUnlimitedListeningRef.current();
-          }, 260);
+          }, 140);
         }
       };
 
       recognitionRef.current = rec;
       rec.start();
       setIsListening(true);
-      setStatus("listening");
+      if (isOnRef.current) {
+        setStatus("listening");
+      }
       return true;
     } catch {
       setIsListening(false);
@@ -1073,12 +1220,9 @@ export default function App() {
 
   useEffect(() => {
     resumeUnlimitedListeningRef.current = () => {
-      if (
-        !isOnRef.current ||
-        !unlimitedTalkRef.current ||
-        manualMicPausedRef.current ||
-        micBlockedRef.current
-      ) {
+      const canListen =
+        alwaysOnMicRef.current || (isOnRef.current && unlimitedTalkRef.current);
+      if (!canListen || manualMicPausedRef.current || micBlockedRef.current) {
         return;
       }
       if (
@@ -1094,9 +1238,10 @@ export default function App() {
       }
       micRestartTimerRef.current = window.setTimeout(() => {
         micRestartTimerRef.current = null;
+        const stillCanListen =
+          alwaysOnMicRef.current || (isOnRef.current && unlimitedTalkRef.current);
         if (
-          isOnRef.current &&
-          unlimitedTalkRef.current &&
+          stillCanListen &&
           !manualMicPausedRef.current &&
           !micBlockedRef.current &&
           statusRef.current !== "speaking" &&
@@ -1105,9 +1250,39 @@ export default function App() {
         ) {
           startSpeechRecognition();
         }
-      }, 220);
+      }, 150);
     };
   }, [startSpeechRecognition]);
+
+  // Always-on microphone: auto-arm listening on load / setting enable / first gesture
+  useEffect(() => {
+    if (!alwaysOnMicEnabled) {
+      if (!isOnRef.current) {
+        stopListening();
+      }
+      return;
+    }
+    manualMicPausedRef.current = false;
+    if (!recognitionRef.current && !micBlockedRef.current) {
+      const started = startSpeechRecognition();
+      if (!started) {
+        const armOnGesture = () => {
+          if (alwaysOnMicRef.current && !manualMicPausedRef.current && !recognitionRef.current) {
+            micBlockedRef.current = false;
+            startSpeechRecognition();
+          }
+          window.removeEventListener("pointerdown", armOnGesture);
+          window.removeEventListener("keydown", armOnGesture);
+        };
+        window.addEventListener("pointerdown", armOnGesture, { passive: true });
+        window.addEventListener("keydown", armOnGesture, { passive: true });
+        return () => {
+          window.removeEventListener("pointerdown", armOnGesture);
+          window.removeEventListener("keydown", armOnGesture);
+        };
+      }
+    }
+  }, [alwaysOnMicEnabled, startSpeechRecognition, stopListening]);
 
   const toggleMicFallbackRecorder = useCallback(async () => {
     if (isRecordingFallback && mediaRecorderRef.current) {
@@ -1245,13 +1420,17 @@ export default function App() {
         streamAbortRef.current.abort();
         streamAbortRef.current = null;
       }
-      manualMicPausedRef.current = false;
+      manualMicPausedRef.current = !alwaysOnMicRef.current;
       clearStreamingDraft();
       setIsOn(false);
       isOnRef.current = false;
       setStatus("off");
-      stopListening();
       stopSpeechOutput();
+      if (!alwaysOnMicRef.current) {
+        stopListening();
+      } else {
+        resumeUnlimitedListeningRef.current();
+      }
       await releaseBackgroundSession();
       return;
     }
@@ -1506,6 +1685,7 @@ export default function App() {
             onSelectScreenImage={handleSelectScreenImage}
             onClearUploadedScreen={handleClearUploadedScreen}
             onUpdateSettings={handleUpdateSettings}
+            onOpenQrScanner={() => setIsQrScannerOpen(true)}
           />
         )}
 
@@ -1541,6 +1721,12 @@ export default function App() {
 
         {activeTab === "android" && <AndroidSetupGuide />}
       </main>
+
+      <QrScannerModal
+        isOpen={isQrScannerOpen}
+        onClose={() => setIsQrScannerOpen(false)}
+        onDecoded={(qrText) => void handleQrDecoded(qrText)}
+      />
 
       <nav
         aria-label="Mobile navigation"

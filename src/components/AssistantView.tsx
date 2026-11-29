@@ -20,6 +20,7 @@ import {
   PhoneCall,
   MapPin,
   Zap,
+  QrCode,
 } from "lucide-react";
 import { VoiceOrb } from "./VoiceOrb";
 import { HUD_PALETTE_META } from "../utils/hudTheme";
@@ -63,6 +64,7 @@ interface AssistantViewProps {
   onSelectScreenImage: (file: File) => void;
   onClearUploadedScreen: () => void;
   onUpdateSettings: (patch: Partial<PeeSettings>) => Promise<void>;
+  onOpenQrScanner: () => void;
 }
 
 const QUICK_PROMPTS_HI = [
@@ -97,6 +99,8 @@ function getActionIcon(kind: SuggestedActionKind) {
       return PhoneCall;
     case "open_maps":
       return MapPin;
+    case "scan_qr":
+      return QrCode;
   }
 }
 
@@ -408,6 +412,7 @@ export function AssistantView({
   onSelectScreenImage,
   onClearUploadedScreen,
   onUpdateSettings,
+  onOpenQrScanner,
 }: AssistantViewProps) {
   const [inputText, setInputText] = useState("");
   const [showAllMessages, setShowAllMessages] = useState(false);
@@ -457,6 +462,7 @@ export function AssistantView({
 
   const unlimitedTalkEnabled =
     settings.unlimitedTalk ?? settings.continuousListen ?? true;
+  const alwaysOnMicEnabled = settings.alwaysOnMic ?? true;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -467,6 +473,7 @@ export function AssistantView({
           voiceName={settings.voiceName}
           wakeLockActive={wakeLockActive}
           isListening={isListening || isRecordingFallback}
+          alwaysOnMic={alwaysOnMicEnabled}
           unlimitedTalk={unlimitedTalkEnabled}
           isLowPowerActive={isLowPowerActive}
           batteryLevel={batteryLevel}
@@ -478,7 +485,7 @@ export function AssistantView({
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-sm font-medium text-white">
-                Screen View for P.I
+                Screen &amp; QR View for P.I
               </p>
               <LiveClockHeaderLine
                 timeZone={localTz}
@@ -506,6 +513,15 @@ export function AssistantView({
                     <span>Share Screen</span>
                   </>
                 )}
+              </button>
+              <button
+                type="button"
+                onClick={onOpenQrScanner}
+                aria-label="Scan QR code"
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--hud-bg)] hover:bg-[var(--hud-surface-alt)] border border-white/10 text-xs font-medium text-slate-200 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <QrCode className="w-3.5 h-3.5 text-[var(--hud-accent-text)]" />
+                <span>Scan QR</span>
               </button>
               <button
                 type="button"
@@ -699,7 +715,13 @@ export function AssistantView({
                   key={action.id}
                   type="button"
                   disabled={status === "thinking"}
-                  onClick={() => void onSendMessage(action.prompt)}
+                  onClick={() => {
+                    if (action.kind === "scan_qr") {
+                      onOpenQrScanner();
+                    } else {
+                      void onSendMessage(action.prompt);
+                    }
+                  }}
                   className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
                     isAutoReplyBtn
                       ? "bg-[var(--hud-accent)]/18 hover:bg-[var(--hud-accent)]/30 border-[var(--hud-border-accent)] text-[var(--hud-accent-text)]"

@@ -484,6 +484,45 @@ export function SettingsView({
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-medium text-white">
+                  Always-On Microphone
+                </p>
+                <p className="text-xs text-slate-400">
+                  Keep mic permanently active for instant voice commands like &quot;P, scan QR&quot;
+                </p>
+              </div>
+              <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--hud-bg)] border border-white/6 shrink-0">
+                {(
+                  [
+                    { val: true, label: "On" },
+                    { val: false, label: "Off" },
+                  ] as const
+                ).map((item) => {
+                  const alwaysOnEnabled = settings.alwaysOnMic ?? true;
+                  return (
+                    <button
+                      key={String(item.val)}
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({
+                          alwaysOnMic: item.val,
+                        })
+                      }
+                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                        alwaysOnEnabled === item.val
+                          ? "bg-[var(--hud-accent)] text-white"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/6">
+              <div>
+                <p className="text-sm font-medium text-white">
                   Unlimited Talking Time
                 </p>
                 <p className="text-xs text-slate-400">

@@ -47,7 +47,8 @@ type SuggestedActionKind =
   | "save_memory"
   | "play_media"
   | "call"
-  | "open_maps";
+  | "open_maps"
+  | "scan_qr";
 
 interface SuggestedAction {
   id: string;
@@ -70,6 +71,8 @@ interface ChatMessage {
   actions?: PhoneAction[];
   memorySaved?: string[];
   suggestedActions?: SuggestedAction[];
+  qrPayload?: string;
+  qrActionTriggered?: boolean;
 }
 
 type HudPaletteMode = "auto" | "morning" | "day" | "sunset" | "night" | "fixed";
@@ -80,6 +83,7 @@ interface PeeSettings {
   banterLevel: "playful" | "chill";
   banterIntensity: number;
   continuousListen: boolean;
+  alwaysOnMic: boolean;
   unlimitedTalk: boolean;
   lowPowerMode: LowPowerMode;
   language: "hi" | "en";
@@ -126,6 +130,7 @@ const DEFAULT_STORE: PeeStore = {
     banterLevel: "playful",
     banterIntensity: 70,
     continuousListen: true,
+    alwaysOnMic: true,
     unlimitedTalk: true,
     lowPowerMode: "auto",
     language: "hi",
@@ -190,6 +195,7 @@ function normalizeStore(parsed: Partial<PeeStore>): PeeStore {
           ? 25
           : 70,
       continuousListen: resolvedUnlimited,
+      alwaysOnMic: parsed.settings?.alwaysOnMic ?? true,
       unlimitedTalk: resolvedUnlimited,
       lowPowerMode: isValidLowPowerMode(rawLowPower) ? rawLowPower : "auto",
       language: parsed.settings?.language === "en" ? "en" : "hi",
@@ -542,6 +548,21 @@ const setHudPaletteDeclaration: FunctionDeclaration = {
   },
 };
 
+const openQrScannerDeclaration: FunctionDeclaration = {
+  name: "open_qr_scanner",
+  description:
+    "Open the live QR code camera & image scanner on Goutam's screen whenever he asks to scan a QR code, barcode, payment QR, or ticket QR.",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      purpose: {
+        type: Type.STRING,
+        description: "Short context for what Goutam is scanning, e.g. 'payment', 'link', or 'general'.",
+      },
+    },
+  },
+};
+
 const intlFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
 function getCachedFormatter(
@@ -772,6 +793,7 @@ function buildPeeSystemInstruction(
 7. फोन कंट्रोल (Phone Control): जब गौतम कोई ऐप खोलने या उसके अंदर कोई काम करने को कहे (WhatsApp खोलना, मैसेज भेजना, Spotify पर गाना चलाना, YouTube पर वीडियो ढूँढना, अलार्म लगाना, Settings खोलना, कॉल करना), तो हमेशा \`control_phone_app\` कॉल करो और फिर मज़ेदार अंदाज़ में गौतम को बताओ।
 8. HUD रंग थीम (HUD Palette): अभी HUD थीम मोड \`${store.settings.hudPaletteMode}\` है। अगर गौतम स्क्रीन/HUD का रंग बदलने को कहे (जैसे टाइम के हिसाब से ऑटो, सुबह वाला गोल्ड, शाम/सनसेट वाला वार्म, रात वाला कूल या क्लासिक नीला), तो \`set_hud_palette\` टूल कॉल करके रंग बदलो।
 9. वॉइस टोन टैग: अपने हर जवाब की शुरुआत ठीक इन तीनों में से किसी एक टैग से करो ताकि आवाज़ सही इमोशन में बने — मज़ाक, टांग-खिंचाई या बहस हो तो \`[TONE:playful]\`, कोई सीरियस बात, ज़रूरी काम या ध्यान से सुनने वाला सवाल हो तो \`[TONE:serious]\`, और सामान्य प्यारी बात हो तो \`[TONE:warm]\`। इस टैग के तुरंत बाद अपना हिंदी जवाब लिखो।
+10. QR स्कैनर (QR Scan): जब भी गौतम QR कोड या बारकोड स्कैन करने को कहे ("QR scan karo", "स्कैन करो", "scan QR"), तुरंत \`open_qr_scanner\` टूल कॉल करो और गौतम को बताओ कि कैमरा स्कैनर खुल गया है।
 
 गौतम की सेव की हुई मेमोरी:
 ${memoryLines}
@@ -809,6 +831,7 @@ Core personality & rules:
 7. Phone Control: When Goutam asks to open an app or do something inside an app on his phone (open WhatsApp, text someone, play a song on Spotify, search YouTube, set an alarm, check settings, open Maps, call someone), ALWAYS call \`control_phone_app\`, then confirm it playfully to Goutam.
 8. HUD Color Palette: Current HUD palette mode is \`${store.settings.hudPaletteMode}\`. If Goutam asks to change the HUD colors (e.g., adaptive time-of-day colors, warmer sunset tones, cooler night tones, morning gold, or classic fixed blue), call \`set_hud_palette\` right away.
 9. Voice Tone Tag: Start EVERY reply with exactly one of \`[TONE:playful]\` (for jokes, teasing, or banter), \`[TONE:serious]\` (for serious advice, urgent reminders, or focused tasks), or \`[TONE:warm]\` (for casual friendly chat), followed immediately by your reply.
+10. QR Scanner: Whenever Goutam asks to scan a QR code or barcode (e.g. "scan QR", "QR scan karo"), ALWAYS call \`open_qr_scanner\` and tell Goutam the scanner is open.
 
 Goutam's Saved Memories right now:
 ${memoryLines}
@@ -1626,6 +1649,17 @@ function deriveSuggestedActions(params: {
     });
   }
 
+  const mentionsQr = /qr|qrcode|qr code|barcode|scan|upi|स्कैन|क्यूआर/i.test(combined);
+  if (mentionsQr) {
+    pushUnique({
+      id: `sug-${crypto.randomUUID()}`,
+      kind: "scan_qr",
+      label: "Scan QR Code",
+      sublabel: "Camera",
+      prompt: isHindi ? "P, QR कोड स्कैन करो।" : "P, open the QR scanner.",
+    });
+  }
+
   // Ensure the bar always shows helpful contextual quick actions (3-4 max)
   if (results.length < 3) {
     pushUnique({
@@ -1654,13 +1688,10 @@ function deriveSuggestedActions(params: {
   if (results.length < 3) {
     pushUnique({
       id: `sug-${crypto.randomUUID()}`,
-      kind: "auto_reply",
-      label: "Auto Reply",
-      sublabel: "Smart Draft",
-      appName: "WhatsApp",
-      prompt: isHindi
-        ? "P, आखिरी बातचीत के हिसाब से WhatsApp पर तुरंत एक स्मार्ट auto-reply भेजो।"
-        : "P, draft and send a smart auto-reply on WhatsApp based on the last conversation.",
+      kind: "scan_qr",
+      label: "Scan QR",
+      sublabel: "Camera",
+      prompt: isHindi ? "P, QR कोड स्कैन करो।" : "P, open the QR scanner.",
     });
   }
 
@@ -1668,7 +1699,7 @@ function deriveSuggestedActions(params: {
 }
 
 function shouldAttachTools(userText: string): boolean {
-  return /remember|forget|memory|recall|save|note|open|launch|play|song|music|video|youtube|spotify|whatsapp|insta|instagram|map|maps|alarm|timer|clock|call|dial|phone|camera|setting|settings|gmail|mail|email|message|msg|text|send|search|find|color|colour|palette|theme|hud|sunset|night|morning|dark|warm|cool|fixed|auto|schedule|meeting|calendar|remind|reply|auto-reply|याद|yad|याद रख|भूल|bhool|bhul|मेमोरी|नोट|सेव|खोल|khol|चला|chala|बजा|baja|गाना|gana|gaana|म्यूजिक|वीडियो|मैसेज|भेज|bhej|बोल दे|कॉल|फोटो|कैमरा|सेटिंग|अलार्म|सर्च|ढूँढ|ढूंढ|dhund|रंग|rang|थीम|कलर|मीटिंग|शेड्यूल|रिमाइंड/i.test(
+  return /remember|forget|memory|recall|save|note|open|launch|play|song|music|video|youtube|spotify|whatsapp|insta|instagram|map|maps|alarm|timer|clock|call|dial|phone|camera|setting|settings|gmail|mail|email|message|msg|text|send|search|find|color|colour|palette|theme|hud|sunset|night|morning|dark|warm|cool|fixed|auto|schedule|meeting|calendar|remind|reply|auto-reply|qr|qrcode|barcode|scan|याद|yad|याद रख|भूल|bhool|bhul|मेमोरी|नोट|सेव|खोल|khol|चला|chala|बजा|baja|गाना|gana|gaana|म्यूजिक|वीडियो|मैसेज|भेज|bhej|बोल दे|कॉल|फोटो|कैमरा|सेटिंग|अलार्म|सर्च|ढूँढ|ढूंढ|dhund|रंग|rang|थीम|कलर|मीटिंग|शेड्यूल|रिमाइंड|स्कैन|क्यूआर/i.test(
     userText
   );
 }
@@ -1694,6 +1725,7 @@ async function startServer() {
       banterLevel,
       banterIntensity,
       continuousListen,
+      alwaysOnMic,
       unlimitedTalk,
       lowPowerMode,
       language,
@@ -1714,6 +1746,9 @@ async function startServer() {
     } else if (banterLevel === "playful" || banterLevel === "chill") {
       store.settings.banterLevel = banterLevel;
       store.settings.banterIntensity = banterLevel === "playful" ? 70 : 25;
+    }
+    if (typeof alwaysOnMic === "boolean") {
+      store.settings.alwaysOnMic = alwaysOnMic;
     }
     if (typeof unlimitedTalk === "boolean") {
       store.settings.unlimitedTalk = unlimitedTalk;
@@ -1998,6 +2033,7 @@ async function startServer() {
                 deleteMemoryDeclaration,
                 controlPhoneAppDeclaration,
                 setHudPaletteDeclaration,
+                openQrScannerDeclaration,
               ],
             },
           ]
@@ -2049,6 +2085,7 @@ async function startServer() {
       const functionCalls = firstResponse.functionCalls;
       const triggeredActions: PhoneAction[] = [];
       const savedMemories: string[] = [];
+      let qrActionTriggered = false;
       let replyText = firstResponse.text?.trim() || "";
 
       if (functionCalls && functionCalls.length > 0) {
@@ -2196,6 +2233,18 @@ async function startServer() {
                 },
               },
             });
+          } else if (call.name === "open_qr_scanner") {
+            qrActionTriggered = true;
+            functionResponseParts.push({
+              functionResponse: {
+                id: call.id,
+                name: "open_qr_scanner",
+                response: {
+                  opened: true,
+                  purpose: String(args.purpose || "general"),
+                },
+              },
+            });
           }
         }
 
@@ -2253,6 +2302,7 @@ async function startServer() {
         timestamp: new Date().toISOString(),
         actions: triggeredActions.length > 0 ? triggeredActions : undefined,
         memorySaved: savedMemories.length > 0 ? savedMemories : undefined,
+        qrActionTriggered: qrActionTriggered || undefined,
         suggestedActions: deriveSuggestedActions({
           userText,
           replyText: cleanReplyText,
@@ -2669,6 +2719,262 @@ async function startServer() {
       });
     } catch (err) {
       const { status, message } = formatApiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // Analyze decoded QR payload and stream/speak P.I's response
+  app.post("/api/pee/qr-scan", async (req, res) => {
+    const wantStream = Boolean(req.body?.stream);
+    try {
+      const qrText = String(req.body?.qrText ?? "").trim();
+      if (!qrText) {
+        return res.status(400).json({ error: "QR payload cannot be empty." });
+      }
+
+      const store = readStore();
+      const requestedTz = req.body?.timezone ? String(req.body.timezone) : undefined;
+      const tz = resolveSafeTimeZone(requestedTz || store.settings.timezone);
+      const isHindi = store.settings.language !== "en";
+      const recentMessages = pruneToLastTwoDays(store.messages);
+
+      const userMsg: ChatMessage = {
+        id: `msg-${crypto.randomUUID()}`,
+        role: "user",
+        text: isHindi ? `QR स्कैन किया: ${qrText}` : `Scanned QR: ${qrText}`,
+        timestamp: new Date().toISOString(),
+        qrPayload: qrText,
+      };
+
+      const qrActions: PhoneAction[] = [];
+      const lowerQr = qrText.toLowerCase();
+      if (lowerQr.startsWith("upi://")) {
+        const upiParams = new URLSearchParams(qrText.split("?")[1] || "");
+        const payee = upiParams.get("pn") || upiParams.get("pa") || "UPI Payee";
+        const amount = upiParams.get("am");
+        qrActions.push({
+          id: `act-${crypto.randomUUID()}`,
+          appName: "UPI Payment",
+          packageName: "com.google.android.apps.nbu.paisa.user",
+          actionType: "open_app",
+          summary: amount ? `Pay ₹${amount} to ${payee}` : `Pay ${payee} via UPI`,
+          steps: [
+            `Open UPI intent for ${payee}`,
+            amount ? `Verify amount ₹${amount}` : "Enter amount and confirm UPI PIN",
+          ],
+          uriScheme: qrText,
+          timestamp: new Date().toISOString(),
+        });
+      } else if (/^https?:\/\//i.test(qrText)) {
+        let host = qrText;
+        try {
+          host = new URL(qrText).hostname;
+        } catch {
+          // keep raw
+        }
+        qrActions.push({
+          id: `act-${crypto.randomUUID()}`,
+          appName: "Browser",
+          packageName: "com.android.chrome",
+          actionType: "open_app",
+          summary: `Open link (${host})`,
+          steps: [`Open ${qrText} in browser`],
+          uriScheme: qrText,
+          timestamp: new Date().toISOString(),
+        });
+      } else if (lowerQr.startsWith("tel:") || lowerQr.startsWith("mailto:")) {
+        const isCall = lowerQr.startsWith("tel:");
+        qrActions.push({
+          id: `act-${crypto.randomUUID()}`,
+          appName: isCall ? "Phone" : "Gmail",
+          packageName: isCall ? "com.google.android.dialer" : "com.google.android.gm",
+          actionType: isCall ? "call" : "send_message",
+          summary: isCall ? `Call ${qrText.slice(4)}` : `Email ${qrText.slice(7)}`,
+          steps: [`Launch ${isCall ? "Dialer" : "Mail"} with ${qrText}`],
+          uriScheme: qrText,
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      if (qrActions.length > 0) {
+        store.actionLogs.unshift(...qrActions);
+        store.actionLogs = store.actionLogs.slice(0, 30);
+      }
+
+      const ai = getAiClient();
+      const peeMsgId = `msg-${crypto.randomUUID()}`;
+      if (wantStream) {
+        res.socket?.setNoDelay(true);
+        res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+        res.setHeader("Cache-Control", "no-cache");
+        res.flushHeaders();
+        res.write(
+          JSON.stringify({
+            type: "reply_start",
+            userMessage: userMsg,
+            peeMessageId: peeMsgId,
+          }) + "\n"
+        );
+      }
+
+      const qrPrompt = isHindi
+        ? `गौतम ने अभी-अभी कैमरे से यह QR कोड स्कैन किया है: "${qrText}"। बताओ कि इस QR कोड में क्या है (जैसे UPI पेमेंट, वेबसाइट लिंक, Wi-Fi पासवर्ड, कॉन्टैक्ट या टेक्स्ट), और 1-2 छोटे मज़ेदार वाक्यों में तुरंत सही जवाब व सुझाव दो।`
+        : `Goutam just scanned this QR code on command: "${qrText}". Explain clearly what this QR code contains (e.g., UPI payment details, website URL, Wi-Fi credentials, contact, or plain text) and give a crisp, helpful 1-2 sentence buddy response.`;
+
+      let rawReply = isHindi
+        ? `[TONE:warm] गौतम, ये QR स्कैन हो गया है: ${qrText}`
+        : `[TONE:warm] Got it Goutam, that QR code reads: ${qrText}`;
+
+      try {
+        const response = wantStream
+          ? await generateChatResponseStream(ai, {
+              contents: qrPrompt,
+              preferLiteFast: true,
+              config: {
+                systemInstruction: buildPeeSystemInstruction(store, tz),
+              },
+              onTextProgress: (visibleText) => {
+                res.write(
+                  JSON.stringify({
+                    type: "delta",
+                    peeMessageId: peeMsgId,
+                    text: visibleText,
+                  }) + "\n"
+                );
+              },
+            })
+          : await generateChatResponse(ai, {
+              contents: qrPrompt,
+              preferLiteFast: true,
+              config: {
+                systemInstruction: buildPeeSystemInstruction(store, tz),
+              },
+            });
+        if (response.text?.trim()) {
+          rawReply = response.text.trim();
+        }
+      } catch {
+        // Fallback summary already crafted above
+      }
+
+      const { text: cleanReplyText, emotion } = parseToneAndCleanReply(
+        rawReply,
+        store.settings
+      );
+
+      const peeMsg: ChatMessage = {
+        id: peeMsgId,
+        role: "pee",
+        text: cleanReplyText,
+        emotion,
+        timestamp: new Date().toISOString(),
+        qrPayload: qrText,
+        actions: qrActions.length > 0 ? qrActions : undefined,
+        suggestedActions: deriveSuggestedActions({
+          userText: qrText,
+          replyText: cleanReplyText,
+          language: store.settings.language,
+        }),
+      };
+
+      store.messages = pruneToLastTwoDays([...recentMessages, userMsg, peeMsg]);
+      writeStore(store);
+
+      if (wantStream) {
+        res.write(
+          JSON.stringify({
+            type: "reply",
+            userMessage: userMsg,
+            peeMessage: peeMsg,
+            emotion,
+            memories: store.memories,
+            actionLogs: store.actionLogs,
+            settings: store.settings,
+          }) + "\n"
+        );
+
+        let streamedChunks = 0;
+        let fallbackAudio: SynthesizedAudio | null = null;
+        let ttsWarning: string | null = null;
+        try {
+          fallbackAudio = await synthesizeMaleVoiceStream(
+            ai,
+            cleanReplyText,
+            store.settings.voiceName,
+            store.settings.language,
+            store.settings.ttsProvider,
+            emotion,
+            (pcmBase64) => {
+              streamedChunks += 1;
+              res.write(
+                JSON.stringify({
+                  type: "audio_chunk",
+                  pcmBase64,
+                }) + "\n"
+              );
+            }
+          );
+        } catch (ttsErr) {
+          ttsWarning = formatApiError(ttsErr).message;
+        }
+
+        if (streamedChunks > 0) {
+          res.write(
+            JSON.stringify({
+              type: "audio_done",
+              emotion,
+              ttsWarning,
+            }) + "\n"
+          );
+        } else {
+          res.write(
+            JSON.stringify({
+              type: "audio",
+              audioBase64: fallbackAudio?.audioBase64 ?? null,
+              audioMimeType: fallbackAudio?.mimeType ?? "audio/wav",
+              emotion,
+              ttsWarning,
+            }) + "\n"
+          );
+        }
+        res.end();
+        return;
+      }
+
+      let audioBase64: string | null = null;
+      let audioMimeType = "audio/wav";
+      let ttsWarning: string | null = null;
+      try {
+        const tts = await synthesizeMaleVoice(
+          ai,
+          cleanReplyText,
+          store.settings.voiceName,
+          store.settings.language,
+          store.settings.ttsProvider,
+          emotion
+        );
+        audioBase64 = tts?.audioBase64 ?? null;
+        audioMimeType = tts?.mimeType ?? "audio/wav";
+      } catch (ttsErr) {
+        ttsWarning = formatApiError(ttsErr).message;
+      }
+
+      res.json({
+        userMessage: userMsg,
+        peeMessage: peeMsg,
+        audioBase64,
+        audioMimeType,
+        emotion,
+        ttsWarning,
+        actionLogs: store.actionLogs,
+      });
+    } catch (err) {
+      const { status, message } = formatApiError(err);
+      if (wantStream && res.headersSent) {
+        res.write(JSON.stringify({ type: "error", error: message }) + "\n");
+        res.end();
+        return;
+      }
       res.status(status).json({ error: message });
     }
   });
