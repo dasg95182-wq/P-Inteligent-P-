@@ -1,0 +1,1573 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Brain, Mic, ShieldCheck, SlidersHorizontal, Smartphone } from "lucide-react";
+import { AssistantView } from "./components/AssistantView";
+import { MemoryVault } from "./components/MemoryVault";
+import { PhoneAppsHub } from "./components/PhoneAppsHub";
+import { SettingsView } from "./components/SettingsView";
+import { AndroidSetupGuide } from "./components/AndroidSetupGuide";
+import { HUD_PALETTE_META, resolveHudPalettePhase } from "./utils/hudTheme";
+import type {
+  AppTab,
+  ChatMessage,
+  HudPalettePhase,
+  MemoryItem,
+  PeeSettings,
+  PeeStateResponse,
+  PeeStatus,
+  PhoneAction,
+  VoiceEmotion,
+} from "./types/pee";
+
+interface BrowserSpeechRecognition {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: SpeechRecognitionResultEventLike) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+interface SpeechRecognitionResultEventLike {
+  resultIndex: number;
+  results: {
+    length: number;
+    [idx: number]: {
+      isFinal: boolean;
+      [altIdx: number]: { transcript: string };
+    };
+  };
+}
+
+interface BatteryManagerLike extends EventTarget {
+  level: number;
+  charging: boolean;
+}
+
+declare global {
+  interface Window {
+    SpeechRecognition?: new () => BrowserSpeechRecognition;
+    webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+  }
+  interface Navigator {
+    getBattery?: () => Promise<BatteryManagerLike>;
+  }
+}
+
+const NAV_ITEMS: { id: AppTab; label: string; shortLabel?: string; icon: typeof Mic }[] = [
+  { id: "assistant", label: "Assistant", icon: Mic },
+  { id: "memory", label: "Memory", icon: Brain },
+  { id: "apps", label: "Phone Apps", shortLabel: "Apps", icon: Smartphone },
+  { id: "settings", label: "Settings", icon: SlidersHorizontal },
+  { id: "android", label: "Android Setup", shortLabel: "Android", icon: ShieldCheck },
+];
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<AppTab>("assistant");
+  const [isOn, setIsOn] = useState(false);
+  const [status, setStatus] = useState<PeeStatus>("off");
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [streamingMessage, setStreamingMessage] = useState<ChatMessage | null>(null);
+  const [actionLogs, setActionLogs] = useState<PhoneAction[]>([]);
+  const [settings, setSettings] = useState<PeeSettings>({
+    voiceName: "Fenrir",
+    banterLevel: "playful",
+    banterIntensity: 70,
+    continuousListen: true,
+    unlimitedTalk: true,
+    lowPowerMode: "auto",
+    language: "hi",
+    ttsProvider: "gemini",
+    voiceEmotion: "auto",
+    hudPaletteMode: "auto",
+    announceIncomingMsgs: true,
+    autoReplyEnabled: false,
+  });
+  const [batteryLevel, setBatteryLevel] = useState<number | null>(null);
+  const [isCharging, setIsCharging] = useState(false);
+  const [hudPhase, setHudPhase] = useState<HudPalettePhase>(() =>
+    resolveHudPalettePhase("auto")
+  );
+  const [elevenLabsAvailable, setElevenLabsAvailable] = useState(false);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [isRecordingFallback, setIsRecordingFallback] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const [screenMode, setScreenMode] = useState<"off" | "live" | "hud">("off");
+  const [uploadedScreen, setUploadedScreen] = useState<{
+    base64: string;
+    mimeType: string;
+    previewUrl: string;
+  } | null>(null);
+
+  const isLowPowerActive =
+    settings.lowPowerMode === "on" ||
+    (settings.lowPowerMode !== "off" &&
+      !isCharging &&
+      batteryLevel !== null &&
+      batteryLevel <= 20);
+  const unlimitedTalkEnabled =
+    settings.unlimitedTalk ?? settings.continuousListen ?? true;
+
+  const isOnRef = useRef(false);
+  const statusRef = useRef<PeeStatus>("off");
+  const unlimitedTalkRef = useRef(true);
+  const manualMicPausedRef = useRef(false);
+  const micBlockedRef = useRef(false);
+  const micRestartTimerRef = useRef<number | null>(null);
+  const lowBatteryNotifiedRef = useRef(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const screenVideoRef = useRef<HTMLVideoElement | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const deltaRafRef = useRef<number | null>(null);
+  const pendingDeltaRef = useRef<{ id: string; text: string } | null>(null);
+
+  useEffect(() => {
+    isOnRef.current = isOn;
+  }, [isOn]);
+
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
+  useEffect(() => {
+    unlimitedTalkRef.current = unlimitedTalkEnabled;
+  }, [unlimitedTalkEnabled]);
+
+  useEffect(() => {
+    const updatePhase = () => {
+      const nextPhase = resolveHudPalettePhase(
+        settings.hudPaletteMode || "auto",
+        new Date(),
+        settings.timezone
+      );
+      setHudPhase(nextPhase);
+      document.documentElement.dataset.hudPalette = nextPhase;
+    };
+    updatePhase();
+    const intervalMs = isLowPowerActive ? 120_000 : 30_000;
+    const id = window.setInterval(updatePhase, intervalMs);
+    return () => window.clearInterval(id);
+  }, [isLowPowerActive, settings.hudPaletteMode, settings.timezone]);
+
+  // Initial state load
+  useEffect(() => {
+    fetch("/api/pee/state")
+      .then((res) => res.json())
+      .then((data: PeeStateResponse) => {
+        if (Array.isArray(data.memories)) setMemories(data.memories);
+        if (Array.isArray(data.messages)) setMessages(data.messages);
+        if (Array.isArray(data.actionLogs)) setActionLogs(data.actionLogs);
+        if (data.settings) setSettings(data.settings);
+        setElevenLabsAvailable(Boolean(data.elevenLabsAvailable));
+      })
+      .catch(() => {
+        setErrorMsg("Could not connect to P.I backend.");
+      });
+  }, []);
+
+  const audioUrlRef = useRef<string | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const nextPlayTimeRef = useRef<number>(0);
+  const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
+  const pcmEndTimerRef = useRef<number | null>(null);
+
+  const ensureAudioContext = useCallback((): AudioContext | null => {
+    if (typeof window === "undefined") return null;
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!Ctx) return null;
+    if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
+      audioCtxRef.current = new Ctx({
+        sampleRate: 24000,
+        latencyHint: "interactive",
+      });
+    }
+    if (audioCtxRef.current.state === "suspended") {
+      void audioCtxRef.current.resume();
+    }
+    return audioCtxRef.current;
+  }, []);
+
+  const unlockAudio = useCallback(() => {
+    if (!audioRef.current) {
+      audioRef.current = new Audio();
+    }
+    const audio = audioRef.current;
+    // Tiny 44-byte silent WAV to unlock mobile browser audio playback on user tap
+    if (!audio.src) {
+      audio.src =
+        "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=";
+      audio.play().catch(() => {
+        // ignore if already unlocked or interrupted
+      });
+    }
+    ensureAudioContext();
+  }, [ensureAudioContext]);
+
+  const stopSpeechOutput = useCallback(() => {
+    if (pcmEndTimerRef.current !== null) {
+      window.clearTimeout(pcmEndTimerRef.current);
+      pcmEndTimerRef.current = null;
+    }
+    for (const src of activeSourcesRef.current) {
+      src.onended = null;
+      try {
+        src.stop();
+      } catch {
+        // ignore already stopped
+      }
+    }
+    activeSourcesRef.current.clear();
+    nextPlayTimeRef.current = 0;
+
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+  }, []);
+
+  const enqueuePcmChunks = useCallback(
+    (pcmBase64List: string[]) => {
+      if (pcmBase64List.length === 0) return;
+      const ctx = ensureAudioContext();
+      if (!ctx) return;
+
+      // Decode one or multiple same-packet PCM16 chunks into a single contiguous buffer
+      let totalSamples = 0;
+      const decodedSlices: Int16Array[] = [];
+      for (let c = 0; c < pcmBase64List.length; c++) {
+        const binary = atob(pcmBase64List[c]);
+        const usableBytes = binary.length & ~1;
+        if (usableBytes <= 0) continue;
+        const bytes = new Uint8Array(usableBytes);
+        for (let i = 0; i < usableBytes; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const int16 = new Int16Array(bytes.buffer, 0, usableBytes >> 1);
+        decodedSlices.push(int16);
+        totalSamples += int16.length;
+      }
+
+      if (totalSamples === 0) return;
+
+      const buffer = ctx.createBuffer(1, totalSamples, 24000);
+      const channel = buffer.getChannelData(0);
+      let offset = 0;
+      const inv32768 = 1 / 32768;
+      for (let s = 0; s < decodedSlices.length; s++) {
+        const slice = decodedSlices[s];
+        for (let i = 0; i < slice.length; i++) {
+          channel[offset + i] = slice[i] * inv32768;
+        }
+        offset += slice.length;
+      }
+
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+
+      const leadIn = nextPlayTimeRef.current === 0 ? 0.03 : 0.01;
+      const startAt = Math.max(ctx.currentTime + leadIn, nextPlayTimeRef.current);
+      source.start(startAt);
+      nextPlayTimeRef.current = startAt + buffer.duration;
+      activeSourcesRef.current.add(source);
+      source.onended = () => {
+        activeSourcesRef.current.delete(source);
+      };
+    },
+    [ensureAudioContext]
+  );
+
+  const resumeUnlimitedListeningRef = useRef<() => void>(() => {});
+
+  const finishPcmStream = useCallback((warningMessage?: string | null) => {
+    if (warningMessage) {
+      setErrorMsg(warningMessage);
+    }
+    const ctx = audioCtxRef.current;
+    const remainingMs = ctx
+      ? Math.max(0, (nextPlayTimeRef.current - ctx.currentTime) * 1000)
+      : 0;
+    if (pcmEndTimerRef.current !== null) {
+      window.clearTimeout(pcmEndTimerRef.current);
+    }
+    if (remainingMs <= 30) {
+      if (isOnRef.current) {
+        setStatus("idle");
+        resumeUnlimitedListeningRef.current();
+      }
+      return;
+    }
+    pcmEndTimerRef.current = window.setTimeout(() => {
+      pcmEndTimerRef.current = null;
+      if (isOnRef.current) {
+        setStatus("idle");
+        resumeUnlimitedListeningRef.current();
+      }
+    }, remainingMs + 40);
+  }, []);
+
+  const playMaleAudio = useCallback(
+    async (
+      text: string,
+      preloadedBase64?: string | null,
+      preloadedMimeType?: string | null,
+      emotion?: VoiceEmotion,
+      options?: { allowFetch?: boolean; warningMessage?: string | null }
+    ) => {
+      if (!isOnRef.current && !preloadedBase64 && !options?.allowFetch) return;
+      stopSpeechOutput();
+
+      let base64 = preloadedBase64 ?? null;
+      let mimeType = preloadedMimeType || "audio/wav";
+
+      if (!base64 && !options?.allowFetch) {
+        if (options?.warningMessage) {
+          setErrorMsg(options.warningMessage);
+        }
+        if (isOnRef.current) {
+          setStatus("idle");
+        }
+        return;
+      }
+
+      setStatus("speaking");
+
+      try {
+        if (!base64 && options?.allowFetch) {
+          const res = await fetch("/api/pee/speak", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text,
+              voiceName: settings.voiceName,
+              emotion,
+            }),
+          });
+          const payload = (await res.json()) as {
+            audioBase64?: string;
+            mimeType?: string;
+            error?: string;
+          };
+          if (!res.ok) {
+            throw new Error(payload.error || "Voice synthesis failed.");
+          }
+          base64 = payload.audioBase64 ?? null;
+          if (payload.mimeType) mimeType = payload.mimeType;
+        }
+
+        if (!base64) {
+          throw new Error("Voice audio was empty. Tap Play voice to retry.");
+        }
+
+        const binary = atob(base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const audioBlob = new Blob([bytes], { type: mimeType });
+        const blobUrl = URL.createObjectURL(audioBlob);
+        audioUrlRef.current = blobUrl;
+
+        await new Promise<void>((resolve, reject) => {
+          if (!audioRef.current) {
+            audioRef.current = new Audio();
+          }
+          const audio = audioRef.current;
+          audio.src = blobUrl;
+          audio.onended = () => {
+            if (audioUrlRef.current === blobUrl) {
+              URL.revokeObjectURL(blobUrl);
+              audioUrlRef.current = null;
+            }
+            resolve();
+          };
+          audio.onerror = () => reject(new Error("Audio playback failed."));
+          audio.play().catch(() => {
+            reject(
+              new Error(
+                "Tap Play voice on P.I's message to hear the male voice."
+              )
+            );
+          });
+        });
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Could not play P.I's voice right now.";
+        setErrorMsg(msg);
+      } finally {
+        if (isOnRef.current) {
+          setStatus("idle");
+          resumeUnlimitedListeningRef.current();
+        }
+      }
+    },
+    [settings.voiceName, stopSpeechOutput]
+  );
+
+  const stopScreenShare = useCallback(() => {
+    if (screenStream) {
+      screenStream.getTracks().forEach((t) => t.stop());
+    }
+    setScreenStream(null);
+    setScreenMode("off");
+  }, [screenStream]);
+
+  const handleToggleScreenShare = useCallback(async () => {
+    setErrorMsg(null);
+    if (screenMode === "live" || screenMode === "hud") {
+      stopScreenShare();
+      return;
+    }
+
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.mediaDevices &&
+      typeof navigator.mediaDevices.getDisplayMedia === "function"
+    ) {
+      try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: { ideal: 5, max: 15 } },
+          audio: false,
+        });
+        const [videoTrack] = stream.getVideoTracks();
+        if (videoTrack) {
+          videoTrack.onended = () => {
+            setScreenStream(null);
+            setScreenMode("off");
+          };
+        }
+        setScreenStream(stream);
+        setScreenMode("live");
+        return;
+      } catch {
+        // Fallback to live on-screen clock/calendar vision HUD on mobile or restricted iframes
+      }
+    }
+
+    setScreenMode("hud");
+  }, [screenMode, stopScreenShare]);
+
+  const handleSelectScreenImage = useCallback((file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      const [meta, base64] = dataUrl.split(",");
+      if (!base64) return;
+      const mimeMatch = meta?.match(/data:([^;]+);/);
+      setUploadedScreen({
+        base64,
+        mimeType: mimeMatch?.[1] || "image/jpeg",
+        previewUrl: dataUrl,
+      });
+    };
+    reader.readAsDataURL(file);
+  }, []);
+
+  const handleClearUploadedScreen = useCallback(() => {
+    setUploadedScreen(null);
+  }, []);
+
+  const captureCurrentScreenFrame = useCallback((): {
+    base64: string;
+    mimeType: string;
+  } | null => {
+    if (uploadedScreen) {
+      return {
+        base64: uploadedScreen.base64,
+        mimeType: uploadedScreen.mimeType,
+      };
+    }
+
+    if (
+      screenMode === "live" &&
+      screenVideoRef.current &&
+      screenVideoRef.current.readyState >= 2 &&
+      screenVideoRef.current.videoWidth > 0
+    ) {
+      const video = screenVideoRef.current;
+      const maxWidth = 960;
+      const scale = Math.min(1, maxWidth / video.videoWidth);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const jpegQuality = isLowPowerActive ? 0.5 : 0.65;
+        const dataUrl = canvas.toDataURL("image/jpeg", jpegQuality);
+        const base64 = dataUrl.split(",")[1];
+        if (base64) {
+          return { base64, mimeType: "image/jpeg" };
+        }
+      }
+    }
+
+    if (screenMode === "hud") {
+      const now = new Date();
+      const canvas = document.createElement("canvas");
+      canvas.width = 960;
+      canvas.height = 540;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        const palette = HUD_PALETTE_META[hudPhase];
+        ctx.fillStyle = palette.bgHex;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = palette.borderHex;
+        ctx.lineWidth = 4;
+        ctx.strokeRect(24, 24, canvas.width - 48, canvas.height - 48);
+
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
+        const timeStr = now.toLocaleTimeString("en-IN", {
+          timeZone: tz,
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: true,
+        });
+        const weekdayStr = now.toLocaleDateString("en-IN", {
+          timeZone: tz,
+          weekday: "long",
+        });
+        const dateStr = now.toLocaleDateString("en-IN", {
+          timeZone: tz,
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        });
+
+        ctx.fillStyle = palette.textAccentHex;
+        ctx.font = "600 26px sans-serif";
+        ctx.fillText("P.I — PERSONAL INTELLIGENCE · GOUTAM'S SCREEN VIEW", 56, 86);
+
+        ctx.fillStyle = "#FFFFFF";
+        ctx.font = "700 84px monospace";
+        ctx.fillText(timeStr, 56, 215);
+
+        ctx.fillStyle = "#E2E8F0";
+        ctx.font = "600 40px sans-serif";
+        ctx.fillText(`${weekdayStr}, ${dateStr}`, 56, 295);
+
+        ctx.fillStyle = "#94A3B8";
+        ctx.font = "500 24px monospace";
+        ctx.fillText(`Timezone: ${tz} · HUD: ${palette.label} (${palette.tone})`, 56, 365);
+
+        const dataUrl = canvas.toDataURL("image/jpeg", isLowPowerActive ? 0.6 : 0.8);
+        const base64 = dataUrl.split(",")[1];
+        if (base64) {
+          return { base64, mimeType: "image/jpeg" };
+        }
+      }
+    }
+
+    return null;
+  }, [hudPhase, isLowPowerActive, screenMode, uploadedScreen]);
+
+  const stopListening = useCallback(() => {
+    if (micRestartTimerRef.current !== null) {
+      window.clearTimeout(micRestartTimerRef.current);
+      micRestartTimerRef.current = null;
+    }
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onend = null;
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+      recognitionRef.current = null;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+    }
+    setIsListening(false);
+    setIsRecordingFallback(false);
+  }, []);
+
+  const scheduleStreamingDelta = useCallback((peeMessageId: string, text: string) => {
+    pendingDeltaRef.current = { id: peeMessageId, text };
+    if (deltaRafRef.current !== null) return;
+    deltaRafRef.current = window.requestAnimationFrame(() => {
+      deltaRafRef.current = null;
+      const latest = pendingDeltaRef.current;
+      if (!latest) return;
+      setStreamingMessage((prev) =>
+        prev && prev.id === latest.id
+          ? { ...prev, text: latest.text }
+          : {
+              id: latest.id,
+              role: "pee",
+              text: latest.text,
+              timestamp: new Date().toISOString(),
+            }
+      );
+    });
+  }, []);
+
+  const clearStreamingDraft = useCallback(() => {
+    if (deltaRafRef.current !== null) {
+      window.cancelAnimationFrame(deltaRafRef.current);
+      deltaRafRef.current = null;
+    }
+    pendingDeltaRef.current = null;
+    setStreamingMessage(null);
+  }, []);
+
+  const readNdjsonStream = useCallback(
+    async (
+      res: Response,
+      handlers: {
+        onAudioBatch: (chunks: string[]) => void;
+        onEvent: (event: Record<string, unknown>) => Promise<void> | void;
+      }
+    ) => {
+      const contentType = res.headers.get("content-type") || "";
+      if (!contentType.includes("ndjson") || !res.body) {
+        const data = (await res.json()) as Record<string, unknown>;
+        await handlers.onEvent({ type: "single", ...data });
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (value) {
+          buffer += decoder.decode(value, { stream: !done });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+
+          const audioBatch: string[] = [];
+          const otherEvents: Record<string, unknown>[] = [];
+          for (let i = 0; i < lines.length; i++) {
+            const trimmed = lines[i].trim();
+            if (!trimmed) continue;
+            const ev = JSON.parse(trimmed) as Record<string, unknown>;
+            if (ev.type === "audio_chunk" && typeof ev.pcmBase64 === "string") {
+              audioBatch.push(ev.pcmBase64);
+            } else {
+              otherEvents.push(ev);
+            }
+          }
+
+          // Prioritize audio output immediately upon arrival before non-audio UI updates
+          if (audioBatch.length > 0) {
+            handlers.onAudioBatch(audioBatch);
+          }
+          for (let i = 0; i < otherEvents.length; i++) {
+            await handlers.onEvent(otherEvents[i]);
+          }
+        }
+        if (done) break;
+      }
+      if (buffer.trim()) {
+        const ev = JSON.parse(buffer.trim()) as Record<string, unknown>;
+        if (ev.type === "audio_chunk" && typeof ev.pcmBase64 === "string") {
+          handlers.onAudioBatch([ev.pcmBase64]);
+        } else {
+          await handlers.onEvent(ev);
+        }
+      }
+    },
+    []
+  );
+
+  const handleSendMessage = useCallback(
+    async (text: string) => {
+      setErrorMsg(null);
+      unlockAudio();
+      stopSpeechOutput();
+      clearStreamingDraft();
+
+      if (streamAbortRef.current) {
+        streamAbortRef.current.abort();
+      }
+      const abortController = new AbortController();
+      streamAbortRef.current = abortController;
+
+      if (!isOnRef.current) {
+        setIsOn(true);
+        isOnRef.current = true;
+      }
+      setStatus("thinking");
+
+      try {
+        const timezone =
+          Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
+        const screenFrame = captureCurrentScreenFrame();
+        const res = await fetch("/api/pee/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: abortController.signal,
+          body: JSON.stringify({
+            text,
+            timezone,
+            screenImageBase64: screenFrame?.base64,
+            screenMimeType: screenFrame?.mimeType,
+            stream: true,
+          }),
+        });
+        if (!res.ok) {
+          const errData = (await res.json()) as { error?: string };
+          throw new Error(errData.error || "P.I could not reply right now.");
+        }
+
+        if (uploadedScreen) {
+          setUploadedScreen(null);
+        }
+
+        let latestReplyText = "";
+        let startedPcmStream = false;
+        let audioFinalized = false;
+        await readNdjsonStream(res, {
+          onAudioBatch: (chunks) => {
+            enqueuePcmChunks(chunks);
+            if (!startedPcmStream) {
+              startedPcmStream = true;
+              setStatus("speaking");
+            }
+          },
+          onEvent: async (ev) => {
+            if (ev.type === "error") {
+              throw new Error(String(ev.error || "P.I could not reply right now."));
+            }
+            if (ev.type === "reply_start") {
+              const userMessage = ev.userMessage as ChatMessage;
+              const peeMessageId = String(ev.peeMessageId);
+              setMessages((prev) => [...prev, userMessage]);
+              setStreamingMessage({
+                id: peeMessageId,
+                role: "pee",
+                text: "...",
+                timestamp: new Date().toISOString(),
+              });
+            }
+            if (ev.type === "delta") {
+              const peeMessageId = String(ev.peeMessageId);
+              const partialText = String(ev.text || "");
+              latestReplyText = partialText;
+              scheduleStreamingDelta(peeMessageId, partialText);
+            }
+            if (ev.type === "reply" || ev.type === "single") {
+              const userMessage = ev.userMessage as ChatMessage;
+              const peeMessage = ev.peeMessage as ChatMessage;
+              latestReplyText = peeMessage.text;
+              clearStreamingDraft();
+              setMessages((prev) => {
+                if (ev.type === "single") {
+                  return [...prev, userMessage, peeMessage];
+                }
+                return [...prev, peeMessage];
+              });
+              if (Array.isArray(ev.memories)) setMemories(ev.memories as MemoryItem[]);
+              if (Array.isArray(ev.actionLogs)) setActionLogs(ev.actionLogs as PhoneAction[]);
+              if (ev.settings) setSettings(ev.settings as PeeSettings);
+            }
+            if (ev.type === "audio_done") {
+              audioFinalized = true;
+              finishPcmStream(ev.ttsWarning as string | null | undefined);
+            }
+            if (ev.type === "audio" || ev.type === "single") {
+              audioFinalized = true;
+              await playMaleAudio(
+                latestReplyText,
+                ev.audioBase64 as string | null | undefined,
+                ev.audioMimeType as string | null | undefined,
+                ev.emotion as VoiceEmotion | undefined,
+                {
+                  allowFetch: false,
+                  warningMessage: ev.ttsWarning as string | null | undefined,
+                }
+              );
+            }
+          },
+        });
+        if (!audioFinalized && isOnRef.current) {
+          if (startedPcmStream) {
+            finishPcmStream();
+          } else {
+            setStatus("idle");
+          }
+        }
+      } catch (err) {
+        clearStreamingDraft();
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        const msg = err instanceof Error ? err.message : "Failed to reach P.I.";
+        setErrorMsg(msg);
+        setStatus(isOnRef.current ? "idle" : "off");
+      }
+    },
+    [
+      captureCurrentScreenFrame,
+      clearStreamingDraft,
+      enqueuePcmChunks,
+      finishPcmStream,
+      playMaleAudio,
+      readNdjsonStream,
+      scheduleStreamingDelta,
+      stopSpeechOutput,
+      unlockAudio,
+      uploadedScreen,
+    ]
+  );
+
+  const handleAnnounceIncomingMessage = useCallback(
+    async (payload: { sender: string; appName: string; preview?: string }) => {
+      setErrorMsg(null);
+      unlockAudio();
+      if (!isOnRef.current) {
+        setIsOn(true);
+        isOnRef.current = true;
+      }
+      setStatus("thinking");
+
+      try {
+        const res = await fetch("/api/pee/incoming-message", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...payload, fromBrowser: true }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || "Could not announce incoming message.");
+        }
+        if (data.peeMessage) {
+          setMessages((prev) => [...prev, data.peeMessage]);
+          await playMaleAudio(
+            data.peeMessage.text,
+            data.audioBase64,
+            data.audioMimeType,
+            data.emotion,
+            { allowFetch: false, warningMessage: data.ttsWarning }
+          );
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Failed to announce incoming message.";
+        setErrorMsg(msg);
+        setStatus(isOnRef.current ? "idle" : "off");
+      }
+    },
+    [playMaleAudio, unlockAudio]
+  );
+
+  const handleTriggerLowBatteryAlert = useCallback(
+    async (levelOverride?: number) => {
+      setErrorMsg(null);
+      unlockAudio();
+      if (!isOnRef.current) {
+        setIsOn(true);
+        isOnRef.current = true;
+      }
+      setStatus("thinking");
+
+      try {
+        const timezone =
+          Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
+        const res = await fetch("/api/pee/battery-alert", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            level: levelOverride ?? batteryLevel ?? 14,
+            isCharging,
+            timezone,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || "Could not send low battery alert.");
+        }
+        if (data.peeMessage) {
+          setMessages((prev) => [...prev, data.peeMessage]);
+          await playMaleAudio(
+            data.peeMessage.text,
+            data.audioBase64,
+            data.audioMimeType,
+            data.emotion,
+            { allowFetch: false, warningMessage: data.ttsWarning }
+          );
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Failed to trigger low battery alert.";
+        setErrorMsg(msg);
+        setStatus(isOnRef.current ? "idle" : "off");
+      }
+    },
+    [batteryLevel, isCharging, playMaleAudio, unlockAudio]
+  );
+
+  // Monitor device battery for Low-Power Mode & <15% alert
+  useEffect(() => {
+    if (typeof navigator === "undefined" || typeof navigator.getBattery !== "function") {
+      return;
+    }
+    let mounted = true;
+    let batteryObj: BatteryManagerLike | null = null;
+
+    const syncBattery = () => {
+      if (!mounted || !batteryObj) return;
+      const pct = Math.round(batteryObj.level * 100);
+      const charging = Boolean(batteryObj.charging);
+      setBatteryLevel(pct);
+      setIsCharging(charging);
+
+      if (charging || pct >= 20) {
+        lowBatteryNotifiedRef.current = false;
+      } else if (
+        pct < 15 &&
+        isOnRef.current &&
+        !lowBatteryNotifiedRef.current
+      ) {
+        lowBatteryNotifiedRef.current = true;
+        void handleTriggerLowBatteryAlert(pct);
+      }
+    };
+
+    void navigator
+      .getBattery()
+      .then((bat) => {
+        if (!mounted) return;
+        batteryObj = bat;
+        syncBattery();
+        bat.addEventListener("levelchange", syncBattery);
+        bat.addEventListener("chargingchange", syncBattery);
+      })
+      .catch(() => {
+        // Ignore if battery API unavailable
+      });
+
+    return () => {
+      mounted = false;
+      if (batteryObj) {
+        batteryObj.removeEventListener("levelchange", syncBattery);
+        batteryObj.removeEventListener("chargingchange", syncBattery);
+      }
+    };
+  }, [handleTriggerLowBatteryAlert]);
+
+  useEffect(() => {
+    if (!isOn || !settings.announceIncomingMsgs) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await fetch("/api/pee/notifications/pending");
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          items?: Array<{
+            peeMessage: ChatMessage;
+            audioBase64?: string | null;
+            audioMimeType?: string | null;
+            emotion?: VoiceEmotion;
+            ttsWarning?: string | null;
+          }>;
+        };
+        if (!data.items || data.items.length === 0 || cancelled) return;
+        for (const item of data.items) {
+          if (cancelled) break;
+          setMessages((prev) => [...prev, item.peeMessage]);
+          await playMaleAudio(
+            item.peeMessage.text,
+            item.audioBase64,
+            item.audioMimeType,
+            item.emotion,
+            { allowFetch: false, warningMessage: item.ttsWarning }
+          );
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    };
+    const pollIntervalMs = isLowPowerActive ? 15_000 : 2_500;
+    const id = window.setInterval(() => {
+      void poll();
+    }, pollIntervalMs);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [isLowPowerActive, isOn, playMaleAudio, settings.announceIncomingMsgs]);
+
+  const startSpeechRecognition = useCallback(() => {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec || micBlockedRef.current) return false;
+    if (statusRef.current === "speaking" || statusRef.current === "thinking" || statusRef.current === "waking") {
+      return false;
+    }
+
+    try {
+      stopListening();
+      const rec = new SpeechRec();
+      rec.continuous = false;
+      rec.interimResults = false;
+      rec.lang = settings.language === "hi" ? "hi-IN" : "en-US";
+
+      rec.onresult = (event) => {
+        const last = event.results[event.results.length - 1];
+        const transcript = last?.[0]?.transcript?.trim();
+        if (transcript) {
+          setIsListening(false);
+          void handleSendMessage(transcript);
+        }
+      };
+
+      rec.onerror = (ev) => {
+        setIsListening(false);
+        if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
+          micBlockedRef.current = true;
+        }
+      };
+
+      rec.onend = () => {
+        recognitionRef.current = null;
+        setIsListening(false);
+        if (
+          isOnRef.current &&
+          unlimitedTalkRef.current &&
+          !manualMicPausedRef.current &&
+          !micBlockedRef.current &&
+          statusRef.current !== "speaking" &&
+          statusRef.current !== "thinking" &&
+          statusRef.current !== "waking"
+        ) {
+          if (micRestartTimerRef.current !== null) {
+            window.clearTimeout(micRestartTimerRef.current);
+          }
+          micRestartTimerRef.current = window.setTimeout(() => {
+            micRestartTimerRef.current = null;
+            resumeUnlimitedListeningRef.current();
+          }, 260);
+        }
+      };
+
+      recognitionRef.current = rec;
+      rec.start();
+      setIsListening(true);
+      setStatus("listening");
+      return true;
+    } catch {
+      setIsListening(false);
+      return false;
+    }
+  }, [handleSendMessage, settings.language, stopListening]);
+
+  useEffect(() => {
+    resumeUnlimitedListeningRef.current = () => {
+      if (
+        !isOnRef.current ||
+        !unlimitedTalkRef.current ||
+        manualMicPausedRef.current ||
+        micBlockedRef.current
+      ) {
+        return;
+      }
+      if (
+        statusRef.current === "speaking" ||
+        statusRef.current === "thinking" ||
+        statusRef.current === "waking" ||
+        recognitionRef.current
+      ) {
+        return;
+      }
+      if (micRestartTimerRef.current !== null) {
+        window.clearTimeout(micRestartTimerRef.current);
+      }
+      micRestartTimerRef.current = window.setTimeout(() => {
+        micRestartTimerRef.current = null;
+        if (
+          isOnRef.current &&
+          unlimitedTalkRef.current &&
+          !manualMicPausedRef.current &&
+          !micBlockedRef.current &&
+          statusRef.current !== "speaking" &&
+          statusRef.current !== "thinking" &&
+          statusRef.current !== "waking"
+        ) {
+          startSpeechRecognition();
+        }
+      }, 220);
+    };
+  }, [startSpeechRecognition]);
+
+  const toggleMicFallbackRecorder = useCallback(async () => {
+    if (isRecordingFallback && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setIsRecordingFallback(false);
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) audioChunksRef.current.push(e.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+        if (blob.size < 400) return;
+
+        setStatus("thinking");
+        try {
+          const buffer = await blob.arrayBuffer();
+          const base64 = btoa(
+            new Uint8Array(buffer).reduce((acc, b) => acc + String.fromCharCode(b), "")
+          );
+          const res = await fetch("/api/pee/transcribe", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ audioBase64: base64, mimeType: blob.type }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Transcription failed.");
+          if (data.text) {
+            await handleSendMessage(data.text);
+          } else {
+            setStatus(isOnRef.current ? "idle" : "off");
+          }
+        } catch (err) {
+          setErrorMsg(
+            err instanceof Error ? err.message : "Could not transcribe audio."
+          );
+          setStatus(isOnRef.current ? "idle" : "off");
+        }
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecordingFallback(true);
+      setStatus("listening");
+    } catch {
+      setErrorMsg(
+        "Microphone permission is blocked. Enable mic access in browser settings or type below."
+      );
+    }
+  }, [handleSendMessage, isRecordingFallback]);
+
+  const handleToggleMic = useCallback(() => {
+    setErrorMsg(null);
+    micBlockedRef.current = false;
+    if (!isOnRef.current) {
+      setIsOn(true);
+      isOnRef.current = true;
+    }
+    if (isListening) {
+      manualMicPausedRef.current = true;
+      stopListening();
+      setStatus("idle");
+      return;
+    }
+    manualMicPausedRef.current = false;
+    const started = startSpeechRecognition();
+    if (!started) {
+      void toggleMicFallbackRecorder();
+    }
+  }, [isListening, startSpeechRecognition, stopListening, toggleMicFallbackRecorder]);
+
+  const acquireBackgroundSession = useCallback(async () => {
+    try {
+      if ("wakeLock" in navigator) {
+        const sentinel = await navigator.wakeLock.request("screen");
+        wakeLockRef.current = sentinel;
+        setWakeLockActive(true);
+        sentinel.addEventListener("release", () => setWakeLockActive(false));
+      }
+    } catch {
+      setWakeLockActive(false);
+    }
+
+    if ("mediaSession" in navigator) {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: "P.I (Personal Intelligence) Active",
+        artist: "For Goutam · Male Voice",
+        album: "Background Voice Mode",
+      });
+      navigator.mediaSession.setActionHandler("play", () => {
+        manualMicPausedRef.current = false;
+        startSpeechRecognition();
+      });
+      navigator.mediaSession.setActionHandler("pause", () => {
+        manualMicPausedRef.current = true;
+        stopListening();
+        stopSpeechOutput();
+      });
+    }
+  }, [startSpeechRecognition, stopListening, stopSpeechOutput]);
+
+  // Keep wake lock active across tab visibility switches during unlimited talking sessions
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible" && isOnRef.current && !wakeLockRef.current) {
+        void acquireBackgroundSession();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => document.removeEventListener("visibilitychange", handleVisibility);
+  }, [acquireBackgroundSession]);
+
+  const releaseBackgroundSession = useCallback(async () => {
+    if (wakeLockRef.current) {
+      try {
+        await wakeLockRef.current.release();
+      } catch {
+        // ignore
+      }
+      wakeLockRef.current = null;
+    }
+    setWakeLockActive(false);
+  }, []);
+
+  const handleTogglePower = useCallback(async () => {
+    setErrorMsg(null);
+
+    if (isOn) {
+      if (streamAbortRef.current) {
+        streamAbortRef.current.abort();
+        streamAbortRef.current = null;
+      }
+      manualMicPausedRef.current = false;
+      clearStreamingDraft();
+      setIsOn(false);
+      isOnRef.current = false;
+      setStatus("off");
+      stopListening();
+      stopSpeechOutput();
+      await releaseBackgroundSession();
+      return;
+    }
+
+    unlockAudio();
+    stopSpeechOutput();
+    clearStreamingDraft();
+    manualMicPausedRef.current = false;
+    micBlockedRef.current = false;
+    if (streamAbortRef.current) {
+      streamAbortRef.current.abort();
+    }
+    const abortController = new AbortController();
+    streamAbortRef.current = abortController;
+
+    setIsOn(true);
+    isOnRef.current = true;
+    setStatus("waking");
+    void acquireBackgroundSession();
+
+    try {
+      const timezone =
+        Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
+      const res = await fetch("/api/pee/wake", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: abortController.signal,
+        body: JSON.stringify({ timezone, stream: true }),
+      });
+      if (!res.ok) {
+        const errData = (await res.json()) as { error?: string };
+        throw new Error(errData.error || "Could not wake P.I.");
+      }
+
+      let wakeText = "";
+      let startedPcmStream = false;
+      await readNdjsonStream(res, {
+        onAudioBatch: (chunks) => {
+          enqueuePcmChunks(chunks);
+          if (!startedPcmStream) {
+            startedPcmStream = true;
+            setStatus("speaking");
+          }
+        },
+        onEvent: async (ev) => {
+          if (ev.type === "error") {
+            throw new Error(String(ev.error || "Could not wake P.I."));
+          }
+          if (ev.type === "reply" || ev.type === "single") {
+            const msg = ev.message as ChatMessage;
+            wakeText = msg.text;
+            setMessages((prev) => [...prev, msg]);
+          }
+          if (ev.type === "audio_done") {
+            finishPcmStream(ev.ttsWarning as string | null | undefined);
+          }
+          if (ev.type === "audio" || ev.type === "single") {
+            await playMaleAudio(
+              wakeText,
+              ev.audioBase64 as string | null | undefined,
+              ev.audioMimeType as string | null | undefined,
+              ev.emotion as VoiceEmotion | undefined,
+              {
+                allowFetch: false,
+                warningMessage: ev.ttsWarning as string | null | undefined,
+              }
+            );
+          }
+        },
+      });
+
+      if (isOnRef.current && (settings.unlimitedTalk ?? settings.continuousListen ?? true)) {
+        resumeUnlimitedListeningRef.current();
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      const msg = err instanceof Error ? err.message : "Failed to wake P.I.";
+      setErrorMsg(msg);
+      setStatus("idle");
+    }
+  }, [
+    acquireBackgroundSession,
+    clearStreamingDraft,
+    enqueuePcmChunks,
+    finishPcmStream,
+    isOn,
+    playMaleAudio,
+    readNdjsonStream,
+    releaseBackgroundSession,
+    settings.continuousListen,
+    settings.unlimitedTalk,
+    stopListening,
+    stopSpeechOutput,
+    unlockAudio,
+  ]);
+
+  const handleReplayVoice = useCallback(
+    (text: string, emotion?: VoiceEmotion) => {
+      unlockAudio();
+      if (!isOnRef.current) {
+        setIsOn(true);
+        isOnRef.current = true;
+      }
+      void playMaleAudio(text, null, null, emotion, { allowFetch: true });
+    },
+    [playMaleAudio, unlockAudio]
+  );
+
+  const handleUpdateSettings = useCallback(async (patch: Partial<PeeSettings>) => {
+    setSettings((prev) => ({ ...prev, ...patch }));
+    const res = await fetch("/api/pee/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.settings) setSettings(data.settings);
+    }
+  }, []);
+
+  const handleAddMemory = useCallback(
+    async (fact: string, category: MemoryItem["category"]) => {
+      const res = await fetch("/api/pee/memories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fact, category }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.memories)) setMemories(data.memories);
+      }
+    },
+    []
+  );
+
+  const handleDeleteMemory = useCallback(async (id: string) => {
+    const res = await fetch(`/api/pee/memories/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.memories)) setMemories(data.memories);
+    }
+  }, []);
+
+  const handleTriggerApp = useCallback(
+    async (payload: {
+      appName: string;
+      actionType: PhoneAction["actionType"];
+      targetQuery?: string;
+      messageText?: string;
+      summary: string;
+    }) => {
+      const res = await fetch("/api/pee/apps/dispatch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.actionLogs)) setActionLogs(data.actionLogs);
+      }
+    },
+    []
+  );
+
+  const handleResetChat = useCallback(async () => {
+    const res = await fetch("/api/pee/reset-chat", { method: "POST" });
+    if (res.ok) {
+      setMessages([]);
+    }
+  }, []);
+
+  return (
+    <div className="min-h-dvh flex flex-col bg-[var(--hud-bg)] text-[#F0F3F8] transition-colors duration-500">
+      <header className="sticky top-0 z-30 bg-[var(--hud-header)] backdrop-blur-md border-b border-white/8 transition-colors duration-500">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              setActiveTab("assistant");
+            }}
+            className="flex items-baseline gap-2 whitespace-nowrap shrink-0"
+          >
+            <span className="font-display text-xl font-bold tracking-tight text-white">
+              P.I
+            </span>
+            <span className="hidden sm:inline text-xs text-slate-400">
+              Personal Intelligence · "P"
+            </span>
+          </a>
+
+          <nav
+            aria-label="Primary navigation"
+            className="hidden md:flex items-center gap-6 text-sm font-medium"
+          >
+            {NAV_ITEMS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeTab === item.id
+                    ? "text-white underline underline-offset-8 decoration-[var(--hud-accent)] decoration-2"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="shrink-0">
+            <button
+              type="button"
+              onClick={handleResetChat}
+              className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[var(--hud-surface-alt)] hover:brightness-110 border border-white/10 text-xs font-medium text-slate-200 transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Clear Chat
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 md:pb-10">
+        {activeTab === "assistant" && (
+          <AssistantView
+            isOn={isOn}
+            status={status}
+            messages={messages}
+            streamingMessage={streamingMessage}
+            settings={settings}
+            hudPhase={hudPhase}
+            wakeLockActive={wakeLockActive}
+            isListening={isListening}
+            isRecordingFallback={isRecordingFallback}
+            isLowPowerActive={isLowPowerActive}
+            batteryLevel={batteryLevel}
+            isCharging={isCharging}
+            errorMsg={errorMsg}
+            screenMode={screenMode}
+            screenStream={screenStream}
+            screenVideoRef={screenVideoRef}
+            uploadedScreen={uploadedScreen}
+            onTogglePower={handleTogglePower}
+            onSendMessage={handleSendMessage}
+            onToggleMic={handleToggleMic}
+            onReplayVoice={handleReplayVoice}
+            onToggleScreenShare={handleToggleScreenShare}
+            onSelectScreenImage={handleSelectScreenImage}
+            onClearUploadedScreen={handleClearUploadedScreen}
+            onUpdateSettings={handleUpdateSettings}
+          />
+        )}
+
+        {activeTab === "memory" && (
+          <MemoryVault
+            memories={memories}
+            onAddMemory={handleAddMemory}
+            onDeleteMemory={handleDeleteMemory}
+          />
+        )}
+
+        {activeTab === "apps" && (
+          <PhoneAppsHub
+            actionLogs={actionLogs}
+            onTriggerApp={handleTriggerApp}
+          />
+        )}
+
+        {activeTab === "settings" && (
+          <SettingsView
+            settings={settings}
+            hudPhase={hudPhase}
+            status={status}
+            elevenLabsAvailable={elevenLabsAvailable}
+            isLowPowerActive={isLowPowerActive}
+            batteryLevel={batteryLevel}
+            isCharging={isCharging}
+            onUpdateSettings={handleUpdateSettings}
+            onAnnounceIncomingMessage={handleAnnounceIncomingMessage}
+            onTestLowBatteryAlert={() => handleTriggerLowBatteryAlert(14)}
+          />
+        )}
+
+        {activeTab === "android" && <AndroidSetupGuide />}
+      </main>
+
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--hud-header)] backdrop-blur-md border-t border-white/8 transition-colors duration-500"
+      >
+        <div className="grid grid-cols-5 items-center h-16 pb-safe">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`min-h-[44px] flex flex-col items-center justify-center transition-colors cursor-pointer ${
+                  active ? "text-[var(--hud-accent-text)]" : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span className="text-[11px] font-medium tracking-tight mt-1 whitespace-nowrap">
+                  {item.shortLabel ?? item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    </div>
+  );
+}

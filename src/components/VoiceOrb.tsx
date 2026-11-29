@@ -1,0 +1,129 @@
+import { Power, Mic, Volume2, Loader2 } from "lucide-react";
+import type { PeeStatus } from "../types/pee";
+
+interface VoiceOrbProps {
+  isOn: boolean;
+  status: PeeStatus;
+  voiceName: string;
+  wakeLockActive: boolean;
+  isListening: boolean;
+  unlimitedTalk: boolean;
+  isLowPowerActive: boolean;
+  batteryLevel: number | null;
+  isCharging: boolean;
+  onTogglePower: () => void;
+}
+
+export function VoiceOrb({
+  isOn,
+  status,
+  voiceName,
+  wakeLockActive,
+  isListening,
+  unlimitedTalk,
+  isLowPowerActive,
+  batteryLevel,
+  isCharging,
+  onTogglePower,
+}: VoiceOrbProps) {
+  const statusLabel = (() => {
+    if (!isOn || status === "off") return "Standby · Tap button to turn P.I on";
+    if (status === "waking") return "Waking up · P is saying hi to Goutam";
+    if (status === "speaking") return `Speaking · ${voiceName} male voice`;
+    if (status === "thinking") return "Thinking · P is working on it";
+    if (isListening || status === "listening") {
+      return unlimitedTalk
+        ? "Listening · Unlimited hands-free talk active"
+        : "Listening · Call me P anytime";
+    }
+    return unlimitedTalk
+      ? "Active · Unlimited talk ready"
+      : "Active · Tap mic or type below";
+  })();
+
+  const isAnimating =
+    isOn && (status === "speaking" || status === "waking" || isListening || status === "listening");
+
+  return (
+    <div className="flex flex-col items-center justify-center py-6 px-4 rounded-3xl bg-[var(--hud-surface)] border border-white/8 transition-colors duration-500">
+      <div className="relative flex items-center justify-center my-2">
+        {isAnimating && (
+          <div
+            aria-hidden="true"
+            className="absolute inset-[-14px] rounded-full bg-[var(--hud-orb-glow)] animate-orb-breathe pointer-events-none"
+          />
+        )}
+
+        <button
+          type="button"
+          onClick={onTogglePower}
+          aria-pressed={isOn}
+          aria-label={isOn ? "Turn P.I off" : "Turn P.I on"}
+          className={`relative z-10 flex flex-col items-center justify-center w-36 h-36 rounded-full transition-all duration-200 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hud-accent-text)] focus-visible:ring-offset-4 focus-visible:ring-offset-[var(--hud-surface)] active:scale-[0.97] ${
+            isOn
+              ? "bg-[var(--hud-accent)] text-white shadow-lg border border-[var(--hud-border-accent)] hover:bg-[var(--hud-accent-hover)]"
+              : "bg-[var(--hud-surface-alt)] text-slate-200 border border-white/12 hover:brightness-110 hover:border-white/20"
+          }`}
+        >
+          {status === "thinking" || status === "waking" ? (
+            <Loader2 className="w-8 h-8 mb-1.5 animate-spin" />
+          ) : status === "speaking" ? (
+            <Volume2 className="w-8 h-8 mb-1.5" />
+          ) : isOn && isListening ? (
+            <Mic className="w-8 h-8 mb-1.5" />
+          ) : (
+            <Power className="w-8 h-8 mb-1.5" />
+          )}
+          <span className="font-display text-base font-semibold tracking-tight whitespace-nowrap">
+            {isOn ? "Turn Off" : "Turn On"}
+          </span>
+        </button>
+      </div>
+
+      {isOn && (status === "speaking" || isListening) && (
+        <div
+          aria-hidden="true"
+          className="flex items-center justify-center gap-1.5 h-5 mt-3"
+        >
+          {[0, 1, 2, 3, 4].map((bar) => (
+            <span
+              key={bar}
+              className="w-1 h-4 rounded-full bg-[var(--hud-accent-text)] animate-voice-bar"
+              style={{ animationDelay: `${bar * 110}ms` }}
+            />
+          ))}
+        </div>
+      )}
+
+      <p className="mt-4 text-xs text-slate-300 text-center tracking-wide">
+        {statusLabel}
+      </p>
+
+      <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs text-slate-400">
+        <span>Male voice: {voiceName}</span>
+        <span aria-hidden="true">·</span>
+        <span>{wakeLockActive ? "Background lock active" : "Background ready"}</span>
+        {unlimitedTalk && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span>Unlimited talk</span>
+          </>
+        )}
+        {isLowPowerActive && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="text-amber-300">Low-power polling (15s)</span>
+          </>
+        )}
+        {batteryLevel !== null && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className={batteryLevel < 15 && !isCharging ? "text-rose-300" : ""}>
+              Battery {batteryLevel}%{isCharging ? " ⚡" : ""}
+            </span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
