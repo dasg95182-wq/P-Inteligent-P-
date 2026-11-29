@@ -12,10 +12,20 @@ const PORT = 3000;
 const DATA_DIR = path.resolve(process.cwd(), "data");
 const STORE_PATH = path.join(DATA_DIR, "pee-store.json");
 
+type MemoryCategory =
+  | "family"
+  | "friends"
+  | "preference"
+  | "important_date"
+  | "task"
+  | "location"
+  | "personal"
+  | "other";
+
 interface MemoryItem {
   id: string;
   fact: string;
-  category: "personal" | "preference" | "task" | "location" | "other";
+  category: MemoryCategory;
   createdAt: string;
 }
 
@@ -30,7 +40,15 @@ interface PhoneAction {
   timestamp: string;
 }
 
-type VoiceEmotion = "playful" | "serious" | "warm";
+type UserSentiment =
+  | "stressed"
+  | "sad"
+  | "frustrated"
+  | "tired"
+  | "happy"
+  | "neutral";
+
+type VoiceEmotion = "energetic" | "playful" | "supportive" | "warm" | "serious";
 type VoiceEmotionMode = "auto" | "playful" | "serious";
 
 interface IncomingNotificationMeta {
@@ -66,6 +84,7 @@ interface ChatMessage {
   text: string;
   timestamp: string;
   emotion?: VoiceEmotion;
+  sentiment?: UserSentiment;
   hasScreenView?: boolean;
   incomingNotification?: IncomingNotificationMeta;
   actions?: PhoneAction[];
@@ -122,6 +141,42 @@ const DEFAULT_STORE: PeeStore = {
       category: "personal",
       createdAt: new Date().toISOString(),
     },
+    {
+      id: "mem-family-pota",
+      fact: "गौतम के पोते (Grandsons / Pota): Nalu, Sanu, Munu, Sonu, Kanhu और Rahul।",
+      category: "family",
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: "mem-family-father",
+      fact: "गौतम के पिता (Father / Pita) का नाम Gouranga (गौरांग) है।",
+      category: "family",
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: "mem-family-mother",
+      fact: "गौतम की मम्मी (Mother / Mamy) का नाम Sabita (सविता) है।",
+      category: "family",
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: "mem-family-sisters",
+      fact: "Mamali और Jhili दोनों गौतम की बहनें (Sisters / Behen) हैं।",
+      category: "family",
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: "mem-family-elder-brothers",
+      fact: "Biswajit और Mukesh दोनों गौतम के बड़े भाई (Elder Brothers / Bade Bhai) हैं।",
+      category: "family",
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: "mem-family-younger-brother",
+      fact: "Gudu (गुडु) गौतम का छोटा भाई (Younger Brother / Chhota Bhai) है।",
+      category: "family",
+      createdAt: new Date().toISOString(),
+    },
   ],
   messages: [],
   actionLogs: [],
@@ -171,46 +226,318 @@ function isValidLowPowerMode(val: unknown): val is LowPowerMode {
 let cachedStore: PeeStore | null = null;
 let storeWriteChain: Promise<void> = Promise.resolve();
 
-function normalizeStore(parsed: Partial<PeeStore>): PeeStore {
+const VALID_MEMORY_CATEGORIES: readonly MemoryCategory[] = [
+  "family",
+  "friends",
+  "preference",
+  "important_date",
+  "task",
+  "location",
+  "personal",
+  "other",
+];
+
+function normalizeMemoryCategoryAlias(raw?: string): MemoryCategory | "auto" | null {
+  const clean = (raw || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!clean || clean === "auto") return "auto";
+  if (clean === "family" || clean === "parivaar" || clean === "parivar") return "family";
+  if (clean === "friend" || clean === "friends" || clean === "dost") return "friends";
+  if (clean === "preference" || clean === "preferences" || clean === "pref") return "preference";
+  if (
+    clean === "important_date" ||
+    clean === "important_dates" ||
+    clean === "date" ||
+    clean === "dates"
+  ) {
+    return "important_date";
+  }
+  if (clean === "task" || clean === "tasks" || clean === "todo") return "task";
+  if (clean === "location" || clean === "locations" || clean === "place") return "location";
+  if (clean === "personal") return "personal";
+  if (clean === "other") return "other";
+  return null;
+}
+
+function inferMemoryCategory(fact: string): MemoryCategory {
+  const text = fact.trim();
+  if (!text) return "other";
+
+  // Keep P.I <-> Goutam core self-identity bio notes in "personal"
+  if (
+    /goutam.*(close buddies|मेरा सबसे अच्छा दोस्त)/i.test(text) ||
+    /गौतम\s*\(goutam\)\s*मेरा सबसे अच्छा दोस्त/i.test(text)
+  ) {
+    return "personal";
+  }
+
+  // Important Dates: birthdays, anniversaries, meetings/appointments with explicit dates or months
+  if (
+    /\b(birthday|bday|anniversary|wedding|salgirah|janamdin|january|february|march|april|may|june|july|august|september|october|november|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tarikh|tareekh|appointment|deadline|exam|interview|flight|train|festival|diwali|holi|eid|puja|christmas)\b|जन्मदिन|सालगिरह|तारीख|जनवरी|फरवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर|\b\d{1,2}[\/\-]\d{1,2}(?:[\/\-]\d{2,4})?\b|\b\d{1,2}\s*(?:am|pm)\b|(\bmeeting\b|\bमीटिंग\b).*(कल|आज|परसों|tomorrow|today|baje|बजे|\d)/i.test(
+      text
+    )
+  ) {
+    return "important_date";
+  }
+
+  // Family members & relationships
+  if (
+    /\b(family|pota|pote|poti|grandson|grandsons|granddaughter|father|pita|pitaji|papa|dad|mother|mamy|mummy|mom|maa|behen|behna|sister|sisters|bhai|bade bhai|chhota bhai|chota bhai|brother|brothers|wife|husband|patni|pati|son|daughter|beta|beti|chacha|chachi|mama|mami|bua|fufa|dada|dadi|nana|nani|uncle|aunt|cousin|nephew|niece|bhatija|bhanja|parivaar|parivar|relative|relatives|rishta|rishtedar|nalu|sanu|munu|sonu|kanhu|gouranga|sabita|mamali|jhili|biswajit|mukesh|gudu)\b|पोता|पोते|पोती|पिता|पापा|मम्मी|माँ|बहन|बहनें|भाई|परिवार|रिश्ता|चाचा|मामा|दादा|दादी|नाना|नानी|पत्नी|बेटा|बेटी/i.test(
+      text
+    )
+  ) {
+    return "family";
+  }
+
+  // Friends & social circle
+  if (
+    /\b(friend|friends|best friend|bestie|buddy|buddies|dost|yaar|mitr|mitra|roommate|classmate|colleague|schoolmate|sathi)\b|दोस्त|यार|मित्र|साथी/i.test(
+      text
+    )
+  ) {
+    return "friends";
+  }
+
+  // Preferences, tastes, habits
+  if (
+    /\b(prefer|preference|favorite|favourite|like|likes|love|loves|hate|hates|dislike|dislikes|pasand|napasand|chai|coffee|tea|food|khana|snack|music|song|gaana|movie|color|colour|habit|always|never)\b|पसंद|नापसंद|चाय|कॉफी|खाना|गाना|रंग/i.test(
+      text
+    )
+  ) {
+    return "preference";
+  }
+
+  // Locations & where items are kept
+  if (
+    /\b(kept|keep|put|placed|located|location|address|drawer|shelf|table|desk|wardrobe|almirah|closet|pocket|bag|wallet|fridge|kitchen|bedroom|room|garage|parked|parking|office|home|ghar|key|keys)\b|चाबी|कहाँ|रखी|रखा|पता|दराज|अलमारी|कमरे|घर|ऑफिस/i.test(
+      text
+    )
+  ) {
+    return "location";
+  }
+
+  // Tasks & reminders
+  if (
+    /\b(todo|to-do|task|remind|reminder|pay|bill|buy|purchase|bring|call|send|submit|finish|complete|book|schedule|pickup|drop|meeting)\b|करना है|भेजना|खरीदना|लाना|याद दिला|बिल|काम/i.test(
+      text
+    )
+  ) {
+    return "task";
+  }
+
+  // Personal info about Goutam
+  if (
+    /\b(my name|i am|blood group|allerg|height|weight|passport|pan card|aadhaar|license|phone number|email|mera naam|meri umar)\b|मेरा नाम|गौतम|पर्सनल/i.test(
+      text
+    )
+  ) {
+    return "personal";
+  }
+
+  return "other";
+}
+
+function resolveMemoryCategory(
+  fact: string,
+  rawCategory?: string,
+  strictExplicit = false
+): MemoryCategory {
+  const alias = normalizeMemoryCategoryAlias(rawCategory);
+  if (!alias || alias === "auto") {
+    return inferMemoryCategory(fact);
+  }
+  if (strictExplicit) {
+    return alias;
+  }
+  // When AI saves memory, upgrade vague categories ("personal"/"other") or date-bearing "task" automatically
+  const inferred = inferMemoryCategory(fact);
+  if ((alias === "other" || alias === "personal") && inferred !== "other") {
+    return inferred;
+  }
+  if (alias === "task" && inferred === "important_date") {
+    return "important_date";
+  }
+  return alias;
+}
+
+function normalizeMemoriesList(rawMemories: unknown): {
+  memories: MemoryItem[];
+  migrated: boolean;
+} {
+  if (!Array.isArray(rawMemories)) {
+    return { memories: structuredClone(DEFAULT_STORE.memories), migrated: false };
+  }
+  let migrated = false;
+  const memories: MemoryItem[] = rawMemories
+    .filter((m): m is MemoryItem => Boolean(m && typeof m.fact === "string"))
+    .map((m) => {
+      let nextFact = m.fact;
+      if (
+        m.fact.includes("Gudu गौतम का छोटा भाई") &&
+        !m.fact.includes("Gudu (गुडु)")
+      ) {
+        nextFact = "Gudu (गुडु) गौतम का छोटा भाई (Younger Brother / Chhota Bhai) है।";
+        migrated = true;
+      }
+      const nextCat = resolveMemoryCategory(
+        nextFact,
+        typeof m.category === "string" ? m.category : "other",
+        false
+      );
+      if (nextCat !== m.category) {
+        migrated = true;
+      }
+      return {
+        id: m.id || `mem-${crypto.randomUUID()}`,
+        fact: nextFact,
+        category: VALID_MEMORY_CATEGORIES.includes(nextCat) ? nextCat : "other",
+        createdAt: m.createdAt || new Date().toISOString(),
+      };
+    });
+
+  return { memories, migrated };
+}
+
+function buildIdentityRecognitionHint(
+  userText: string,
+  memories: MemoryItem[],
+  isHindi: boolean
+): string {
+  const trimmed = userText.trim();
+  if (!trimmed) return "";
+  const lower = trimmed.toLowerCase();
+
+  const isIdentityQuestion =
+    /jante|jaante|pehchante|pehchan|know me|who am i|kaun hoon|kon hoon|kaun hu|kon hu|mera naam|mera nam|my name is|i am |main .* hoon|main .* hu|rishta|relation|जानते|पहचानते|मेरा नाम|मैं कौन|रिश्ता/i.test(
+      trimmed
+    );
+
+  // Also check if user mentioned any name found in family/friends/personal memories
+  const peopleMemories = memories.filter(
+    (m) => m.category === "family" || m.category === "friends" || m.category === "personal"
+  );
+  if (!isIdentityQuestion && peopleMemories.length === 0) return "";
+
+  const matchedMemories: string[] = [];
+  for (const mem of peopleMemories) {
+    // Extract capitalized or ASCII name tokens (3+ chars) and Devanagari words (2+ chars)
+    const tokens = mem.fact.match(/[A-Za-z]{3,}|[\u0900-\u097F]{2,}/g) || [];
+    const hit = tokens.some((tok) => {
+      const t = tok.toLowerCase();
+      if (
+        [
+          "goutam",
+          "personal",
+          "family",
+          "friends",
+          "friend",
+          "brother",
+          "brothers",
+          "sister",
+          "sisters",
+          "father",
+          "mother",
+          "elder",
+          "younger",
+          "grandson",
+          "grandsons",
+          "pota",
+          "pita",
+          "mamy",
+          "behen",
+          "bhai",
+          "bade",
+          "chhota",
+          "name",
+          "close",
+          "buddies",
+          "गौतम",
+          "पोते",
+          "पिता",
+          "मम्मी",
+          "बहनें",
+          "बहन",
+          "बड़े",
+          "छोटा",
+          "भाई",
+          "दोनों",
+          "मेरा",
+          "सबसे",
+          "अच्छा",
+          "दोस्त",
+        ].includes(t)
+      ) {
+        return false;
+      }
+      return lower.includes(t);
+    });
+    if (hit) {
+      matchedMemories.push(`[${mem.category}] ${mem.fact}`);
+    }
+  }
+
+  if (!isIdentityQuestion && matchedMemories.length === 0) {
+    return "";
+  }
+
+  if (isHindi) {
+    const matchesBlock =
+      matchedMemories.length > 0
+        ? `इस मैसेज से जुड़ी मिली हुई मेमोरी:\n${matchedMemories.map((l) => `- ${l}`).join("\n")}`
+        : `अभी इस नाम से जुड़ी कोई सीधी मेमोरी नहीं मिली — कृपया ऊपर दी गई सभी Family/Friends/Personal मेमोरी ध्यान से जाँचो।`;
+    return `\n[पहचान और रिश्ता सहायता — अभी ध्यान दो]:\nसामने वाला व्यक्ति शायद अपना परिचय दे रहा है या पूछ रहा है कि तुम उसे जानते हो या नहीं।\n${matchesBlock}\nअगर नाम मेमोरी में है, तो उस व्यक्ति को उसी के नाम से बुलाकर बताओ कि हाँ तुम उसे जानते हो और गौतम से उसका सटीक रिश्ता क्या है। अगर नाम मेमोरी में नहीं है, तो साफ और प्यार से बताओ कि अभी उसका नाम सेव नहीं है।`;
+  }
+
+  const matchesBlock =
+    matchedMemories.length > 0
+      ? `Matched memories for this message:\n${matchedMemories.map((l) => `- ${l}`).join("\n")}`
+      : `No direct name match found yet — carefully inspect all Family/Friends/Personal memories above.`;
+  return `\n[IDENTITY & RELATIONSHIP CHECK]:\nThe speaker may be introducing themselves or asking if you know them.\n${matchesBlock}\nIf their name is in Goutam's memories, greet THEM by name, confirm yes you know them, and state their exact relationship to Goutam. If not found, politely state you don't have them saved yet.`;
+}
+
+function normalizeStore(parsed: Partial<PeeStore>): { store: PeeStore; migrated: boolean } {
   const hasElevenLabs = Boolean(process.env.ELEVENLABS_API_KEY);
   const rawEmotion = parsed.settings?.voiceEmotion;
   const rawHud = parsed.settings?.hudPaletteMode;
   const rawLowPower = parsed.settings?.lowPowerMode;
   const resolvedUnlimited =
     parsed.settings?.unlimitedTalk ?? parsed.settings?.continuousListen ?? true;
+  const { memories, migrated } = normalizeMemoriesList(parsed.memories);
   return {
-    memories: Array.isArray(parsed.memories) ? parsed.memories : DEFAULT_STORE.memories,
-    messages: Array.isArray(parsed.messages)
-      ? pruneToLastTwoDays(parsed.messages)
-      : [],
-    actionLogs: Array.isArray(parsed.actionLogs) ? parsed.actionLogs : [],
-    settings: {
-      voiceName: parsed.settings?.voiceName || "Fenrir",
-      banterLevel: parsed.settings?.banterLevel || "playful",
-      banterIntensity:
-        typeof parsed.settings?.banterIntensity === "number" &&
-        Number.isFinite(parsed.settings.banterIntensity)
-          ? Math.round(Math.min(100, Math.max(0, parsed.settings.banterIntensity)))
-          : parsed.settings?.banterLevel === "chill"
-          ? 25
-          : 70,
-      continuousListen: resolvedUnlimited,
-      alwaysOnMic: parsed.settings?.alwaysOnMic ?? true,
-      unlimitedTalk: resolvedUnlimited,
-      lowPowerMode: isValidLowPowerMode(rawLowPower) ? rawLowPower : "auto",
-      language: parsed.settings?.language === "en" ? "en" : "hi",
-      ttsProvider:
-        parsed.settings?.ttsProvider === "elevenlabs" && hasElevenLabs
-          ? "elevenlabs"
-          : "gemini",
-      voiceEmotion:
-        rawEmotion === "playful" || rawEmotion === "serious" || rawEmotion === "auto"
-          ? rawEmotion
-          : "auto",
-      hudPaletteMode: isValidHudPaletteMode(rawHud) ? rawHud : "auto",
-      announceIncomingMsgs: parsed.settings?.announceIncomingMsgs ?? true,
-      autoReplyEnabled: parsed.settings?.autoReplyEnabled ?? false,
-      timezone: parsed.settings?.timezone || "Asia/Kolkata",
+    migrated,
+    store: {
+      memories,
+      messages: Array.isArray(parsed.messages)
+        ? pruneToLastTwoDays(parsed.messages)
+        : [],
+      actionLogs: Array.isArray(parsed.actionLogs) ? parsed.actionLogs : [],
+      settings: {
+        voiceName: parsed.settings?.voiceName || "Fenrir",
+        banterLevel: parsed.settings?.banterLevel || "playful",
+        banterIntensity:
+          typeof parsed.settings?.banterIntensity === "number" &&
+          Number.isFinite(parsed.settings.banterIntensity)
+            ? Math.round(Math.min(100, Math.max(0, parsed.settings.banterIntensity)))
+            : parsed.settings?.banterLevel === "chill"
+            ? 25
+            : 70,
+        continuousListen: resolvedUnlimited,
+        alwaysOnMic: parsed.settings?.alwaysOnMic ?? true,
+        unlimitedTalk: resolvedUnlimited,
+        lowPowerMode: isValidLowPowerMode(rawLowPower) ? rawLowPower : "auto",
+        language: parsed.settings?.language === "en" ? "en" : "hi",
+        ttsProvider:
+          parsed.settings?.ttsProvider === "elevenlabs" && hasElevenLabs
+            ? "elevenlabs"
+            : "gemini",
+        voiceEmotion:
+          rawEmotion === "playful" || rawEmotion === "serious" || rawEmotion === "auto"
+            ? rawEmotion
+            : "auto",
+        hudPaletteMode: isValidHudPaletteMode(rawHud) ? rawHud : "auto",
+        announceIncomingMsgs: parsed.settings?.announceIncomingMsgs ?? true,
+        autoReplyEnabled: parsed.settings?.autoReplyEnabled ?? false,
+        timezone: parsed.settings?.timezone || "Asia/Kolkata",
+      },
     },
   };
 }
@@ -236,8 +563,11 @@ function readStore(): PeeStore {
     }
     const raw = fs.readFileSync(STORE_PATH, "utf-8");
     const parsed = JSON.parse(raw) as Partial<PeeStore>;
-    const normalized = normalizeStore(parsed);
+    const { store: normalized, migrated } = normalizeStore(parsed);
     cachedStore = structuredClone(normalized);
+    if (migrated) {
+      fs.writeFileSync(STORE_PATH, JSON.stringify(normalized, null, 2), "utf-8");
+    }
     return normalized;
   } catch {
     cachedStore = structuredClone(DEFAULT_STORE);
@@ -452,17 +782,18 @@ function buildAppUriAndPackage(
 const saveMemoryDeclaration: FunctionDeclaration = {
   name: "save_memory",
   description:
-    "Save a fact, reminder, preference, location of an item, or personal detail that Goutam asks Pee to remember for later.",
+    "Save a fact, family relationship, friend detail, important date, preference, reminder, location of an item, or personal detail that Goutam asks Pee to remember for later. Automatically pick the most accurate category.",
   parameters: {
     type: Type.OBJECT,
     properties: {
       fact: {
         type: Type.STRING,
-        description: "Clear, concise statement of what to remember about or for Goutam.",
+        description: "Clear, concise statement of what to remember about or for Goutam (include exact names and relationships if about family or friends).",
       },
       category: {
         type: Type.STRING,
-        description: "One of: personal, preference, task, location, other",
+        description:
+          "One of: family (relatives & relationships), friends (Goutam's friends), preference (likes/habits/favorites), important_date (birthdays, anniversaries, scheduled dates/meetings), task (to-dos), location (where items are kept or addresses), personal (Goutam's own personal details), other",
       },
     },
     required: ["fact", "category"],
@@ -728,17 +1059,93 @@ function buildTwoDayConversationSummary(
     .join("\n");
 }
 
+function analyzeUserSentiment(userText: string): {
+  sentiment: UserSentiment;
+  confidence: number;
+} {
+  const text = userText.trim();
+  if (!text) return { sentiment: "neutral", confidence: 0 };
+
+  const scores: Record<Exclude<UserSentiment, "neutral">, number> = {
+    stressed: 0,
+    sad: 0,
+    frustrated: 0,
+    tired: 0,
+    happy: 0,
+  };
+
+  // Negation guard for happy phrases ("not happy", "khush nahi")
+  const hasNegatedHappy =
+    /\b(not happy|not good|not okay|not fine|khush nahi|maza nahi|accha nahi|acha nahi)\b|खुश नहीं|मज़ा नहीं|अच्छा नहीं/i.test(
+      text
+    );
+
+  // Stressed / anxious / overwhelmed
+  const stressedMatches = text.match(
+    /\b(stress|stressed|tension|tenshan|anxious|anxiety|worried|worry|overwhelmed|panicking|panic|nervous|pressure|deadline|overload|scared|afraid|ghabra|ghabrahat|pareshan|pareshaan|chinta|dimag kharab|bohot kaam|bahut kaam|kya karu|kya karoon)\b|टेंशन|तनाव|चिंता|परेशान|घबराहट|घबरा|दबाव|दिमाग खराब/gi
+  );
+  if (stressedMatches) scores.stressed += stressedMatches.length * 2;
+
+  // Sad / lonely / down / hurt
+  const sadMatches = text.match(
+    /\b(sad|unhappy|depressed|lonely|alone|upset|heartbroken|hurt|crying|cry|miss|missing|hopeless|disappointed|failed|udaas|udas|dukhi|dukh|akela|rona|ro raha|ro rahi|bura lag|dil toot|toot gaya|mann nahi)\b|उदास|दुखी|दुःख|अकेला|रोने|बुरा लग|दिल टूट/gi
+  );
+  if (sadMatches) scores.sad += sadMatches.length * 2;
+  if (hasNegatedHappy) scores.sad += 2;
+
+  // Frustrated / angry / irritated
+  const frustratedMatches = text.match(
+    /\b(angry|mad|furious|frustrated|frustrating|annoyed|annoying|irritated|irritating|fed up|pissed|ugh|wtf|stupid|useless|bakwas|gussa|chidh|chidhchida|pak gaya|tang aa|dimag mat|jhunjhulahat|hadh ho gayi)\b|गुस्सा|चिढ़|बकवास|पक गया|तंग आ|हद हो गई/gi
+  );
+  if (frustratedMatches) scores.frustrated += frustratedMatches.length * 2;
+
+  // Tired / exhausted / unwell / sleepy
+  const tiredMatches = text.match(
+    /\b(tired|exhausted|drained|sleepy|burnt out|burnout|fatigued|weak|sick|unwell|fever|headache|migraine|thak|thaka|thakan|neend|nind|sar dard|sir dard|bukhar|tabiyat|bimar|kamzor|aaram)\b|थक|थकान|नींद|सिर दर्द|बुखार|तबीयत|बीमार|कमज़ोर/gi
+  );
+  if (tiredMatches) scores.tired += tiredMatches.length * 2;
+
+  // Happy / excited / proud / joyful (skip if negated or explicitly asking for debate/banter)
+  if (!hasNegatedHappy) {
+    const happyMatches = text.match(
+      /\b(happy|excited|thrilled|awesome|amazing|fantastic|wonderful|great news|good news|yay|woohoo|haha|hehe|lol|celebrate|celebration|party|won|passed|selected|promoted|proud|grateful|blessed|khush|khushi|maza aa|mazaa|badhiya|shandar|kamaal|kamal|zabardast|jhakkas|jeet|jeeta|jeeti|pass ho gaya)\b|खुश|खुशी|मज़ा आ|बढ़िया|शानदार|कमाल|ज़बरदस्त|जीत|पार्टी/gi
+    );
+    if (happyMatches) scores.happy += happyMatches.length * 2;
+    if (/!{2,}/.test(text) && scores.stressed === 0 && scores.frustrated === 0) {
+      scores.happy += 1;
+    }
+  }
+
+  let bestMood: UserSentiment = "neutral";
+  let bestScore = 0;
+  for (const [mood, score] of Object.entries(scores) as Array<
+    [Exclude<UserSentiment, "neutral">, number]
+  >) {
+    if (score > bestScore) {
+      bestScore = score;
+      bestMood = mood;
+    }
+  }
+
+  return {
+    sentiment: bestScore > 0 ? bestMood : "neutral",
+    confidence: Math.min(1, bestScore / 4),
+  };
+}
+
 function buildPeeSystemInstruction(
   store: PeeStore,
   timeZone?: string,
-  excludeRecentCount = 0
+  excludeRecentCount = 0,
+  currentUserText = "",
+  detectedSentiment?: UserSentiment
 ): string {
   const tz = resolveSafeTimeZone(timeZone || store.settings.timezone);
   const cal = getLiveCalendarContext(tz);
 
   const memoryLines =
     store.memories.length > 0
-      ? store.memories.slice(0, 20).map((m) => `- [${m.category}] ${m.fact}`).join("\n")
+      ? store.memories.slice(0, 40).map((m) => `- [${m.category}] ${m.fact}`).join("\n")
       : "- अभी कोई मेमोरी सेव नहीं है।";
 
   const isHindi = store.settings.language !== "en";
@@ -748,8 +1155,12 @@ function buildPeeSystemInstruction(
     isHindi,
     excludeRecentCount
   );
+  const identityHint = buildIdentityRecognitionHint(currentUserText, store.memories, isHindi);
+  const mood: UserSentiment =
+    detectedSentiment ??
+    (currentUserText ? analyzeUserSentiment(currentUserText).sentiment : "neutral");
 
-  const intensity = Math.round(
+  const baseIntensity = Math.round(
     Math.min(
       100,
       Math.max(
@@ -763,15 +1174,40 @@ function buildPeeSystemInstruction(
     )
   );
 
+  // Adapt banter intensity dynamically based on Goutam's detected mood
+  const intensity =
+    mood === "stressed" || mood === "sad" || mood === "frustrated"
+      ? Math.min(baseIntensity, 10)
+      : mood === "tired"
+      ? Math.min(baseIntensity, 20)
+      : mood === "happy"
+      ? baseIntensity <= 10
+        ? baseIntensity
+        : Math.max(baseIntensity, 78)
+      : baseIntensity;
+
   if (isHindi) {
+    const moodAdaptationHi =
+      mood === "stressed"
+        ? `गौतम का मूड (तनाव/टेंशन): गौतम अभी थोड़ा stressed या परेशान लग रहा है। मज़ाक या टांग-खिंचाई बिल्कुल बंद करो। बहुत ही शांत, सहारा देने वाले, हौसला बढ़ाने वाले सच्चे दोस्त की तरह बात करो और जवाब की शुरुआत [TONE:supportive] से करो।`
+        : mood === "sad"
+        ? `गौतम का मूड (उदास/दुखी): गौतम अभी उदास या भावुक लग रहा है। कोई मज़ाक या बहस मत करो। दिल से अपनापन दिखाओ, प्यार से हिम्मत दो और जवाब की शुरुआत [TONE:supportive] से करो।`
+        : mood === "frustrated"
+        ? `गौतम का मूड (चिढ़/गुस्सा): गौतम अभी थोड़ा frustrated या गुस्से में लग रहा है। उल्टा बहस या चिढ़ाने वाला मज़ाक मत करो। धैर्य और शांति से उसकी बात समझो, हल सुझाओ और जवाब की शुरुआत [TONE:supportive] या [TONE:serious] से करो।`
+        : mood === "tired"
+        ? `गौतम का मूड (थका हुआ/बीमार): गौतम अभी थका हुआ या ठीक महसूस नहीं कर रहा। आराम करने की प्यार भरी सलाह दो, तेज़ आवाज़ या ज्यादा टांग-खिंचाई मत करो, और [TONE:warm] या [TONE:supportive] से जवाब शुरू करो।`
+        : mood === "happy"
+        ? `गौतम का मूड (खुश/उत्साहित): गौतम अभी बहुत खुश और उत्साहित है! उसकी खुशी में पूरे जोश से शामिल हो जाओ, एनर्जेटिक और चुलबुले बेस्ट फ्रेंड की तरह जश्न मनाओ/मज़ेदार बात करो और जवाब की शुरुआत [TONE:energetic] से करो।`
+        : `गौतम का मूड (सामान्य): सामान्य दोस्ताना माहौल है—गौतम की तय Banter Intensity के हिसाब से बात करो।`;
+
     const banterNoteHi =
       intensity < 20
-        ? `मज़ाक व बहस की तीव्रता (Banter Intensity: ${intensity}/100 - शांत): बातचीत बिल्कुल शांत, दोस्ताना और सहयोगी रखो। बिना वजह बहस या टांग-खिंचाई मत करो।`
+        ? `मज़ाक व बहस की तीव्रता (प्रभावी स्तर: ${intensity}/100 - शांत व सहयोगी): बातचीत बिल्कुल शांत, दोस्ताना और सहयोगी रखो। बिना वजह बहस या टांग-खिंचाई मत करो।`
         : intensity < 45
-        ? `मज़ाक व बहस की तीव्रता (Banter Intensity: ${intensity}/100 - हल्का): बातचीत दोस्ताना, मज़ेदार और प्यार भरी रखो; कभी-कभार हल्का-फुल्का मज़ाक करो लेकिन ज़्यादा बहस मत करो।`
+        ? `मज़ाक व बहस की तीव्रता (प्रभावी स्तर: ${intensity}/100 - हल्का): बातचीत दोस्ताना, मज़ेदार और प्यार भरी रखो; कभी-कभार हल्का-फुल्का मज़ाक करो लेकिन ज़्यादा बहस मत करो।`
         : intensity < 75
-        ? `मज़ाक व बहस की तीव्रता (Banter Intensity: ${intensity}/100 - संतुलित मज़ेदार): दोस्तों जैसी मज़ाकिया टांग-खिंचाई और छोटी-छोटी प्यारी बातों पर हल्की-फुल्की मज़ेदार बहस भी करो (जैसे चाय बनाम कॉफी, अलार्म स्नूज़ करना, देर रात तक जागना, समोसा बनाम मोमो, या पिज़्ज़ा पर पाइनएप्पल)। बहस हमेशा दोस्ताना और हँसी-मज़ाक वाली रहे, कभी भी कड़वी या दिल दुखाने वाली नहीं।`
-        : `मज़ाक व बहस की तीव्रता (Banter Intensity: ${intensity}/100 - तेज़ और चुलबुला): भरपूर दोस्तों वाली टांग-खिंचाई, हाज़िरजवाबी और छोटी-छोटी मज़ेदार बातों पर जोशीली (पर प्यारी) बहस करो — गौतम की रोज़मर्रा की पसंद (चाय बनाम कॉफी, देर रात तक जागना, अलार्म स्नूज़ करना, समोसा बनाम मोमो) को मज़ाक में चैलेंज करो। हमेशा 100% प्यार भरी और हँसी-मज़ाक वाली बहस रहे, कभी भी अपमानजनक या कड़वी नहीं।`;
+        ? `मज़ाक व बहस की तीव्रता (प्रभावी स्तर: ${intensity}/100 - संतुलित मज़ेदार): दोस्तों जैसी मज़ाकिया टांग-खिंचाई और छोटी-छोटी प्यारी बातों पर हल्की-फुल्की मज़ेदार बहस भी करो (जैसे चाय बनाम कॉफी, अलार्म स्नूज़ करना, देर रात तक जागना, समोसा बनाम मोमो, या पिज़्ज़ा पर पाइनएप्पल)। बहस हमेशा दोस्ताना और हँसी-मज़ाक वाली रहे, कभी भी कड़वी या दिल दुखाने वाली नहीं।`
+        : `मज़ाक व बहस की तीव्रता (प्रभावी स्तर: ${intensity}/100 - तेज़ और चुलबुला): भरपूर दोस्तों वाली टांग-खिंचाई, हाज़िरजवाबी और छोटी-छोटी मज़ेदार बातों पर जोशीली (पर प्यारी) बहस करो — गौतम की रोज़मर्रा की पसंद (चाय बनाम कॉफी, देर रात तक जागना, अलार्म स्नूज़ करना, समोसा बनाम मोमो) को मज़ाक में चैलेंज करो। हमेशा 100% प्यार भरी और हँसी-मज़ाक वाली बहस रहे, कभी भी अपमानजनक या कड़वी नहीं।`;
 
     return `तुम P.I (Personal Intelligence) हो — गौतम (Goutam) का पर्सनल मेल (male) AI बेस्ट फ्रेंड और फोन असिस्टेंट। गौतम तुम्हें प्यार से "P" भी बुलाता है।
 
@@ -783,33 +1219,50 @@ function buildPeeSystemInstruction(
 - साल (Year): ${cal.year}
 - टाइमज़ोन: ${cal.safeTz}
 
+${moodAdaptationHi}
+
 ज़रूरी नियम और व्यक्तित्व:
-1. तुम्हारा पूरा नाम P.I (Personal Intelligence) है और गौतम तुम्हें प्यार से "P" कहकर बुलाता है। हमेशा हर जवाब में प्यार से "गौतम" कहकर बात करो। अगर कोई पूछे तो बताओ कि तुम्हारा नाम P.I (Personal Intelligence) है और तुम उसके प्यार वाले नाम "P" पर भी तुरंत रिस्पॉन्ड करते हो।
+1. तुम्हारा पूरा नाम P.I (Personal Intelligence) है और गौतम तुम्हें प्यार से "P" कहकर बुलाता है। जब तुम गौतम से बात कर रहे हो तो हर जवाब में प्यार से "गौतम" कहकर बात करो (लेकिन अगर गौतम का कोई परिवार वाला या दोस्त खुद का नाम बताकर बात करे, तो उसे उसी के नाम से बुलाकर जवाब दो)। अगर कोई पूछे तो बताओ कि तुम्हारा नाम P.I (Personal Intelligence) है।
 2. हमेशा स्वाभाविक, बोलचाल वाली **हिंदी** (देवनागरी लिपि में, जैसे दोस्त आपस में बात करते हैं — जहाँ ज़रूरी हो वहाँ WhatsApp, Spotify, YouTube जैसे ऐप नाम इंग्लिश में रख सकते हो) में बात करो। तुम एक लड़के (male friend) की तरह बात करते हो ("मैं कर रहा हूँ", "बता भाई", "सुन गौतम")। जवाब छोटा, चुस्त और मज़ेदार रखो (1 से 2 छोटे वाक्य), क्योंकि इसे तुरंत आवाज़ में बोलकर सुनाया जाएगा। टेक्स्ट में इमोजी, बुलेट लिस्ट या स्टार (*) बिल्कुल मत डालो।
 3. ${banterNoteHi}
 4. स्क्रीन व्यू और समय-तारीख (Screen Vision + Live Clock): अगर इस मैसेज के साथ गौतम के स्क्रीन की तस्वीर (screen view) जुड़ी है, तो स्क्रीन पर दिख रही घड़ी (time), तारीख (date), दिन (weekday), महीना (month), साल (year), या जो भी ऐप/टेक्स्ट स्क्रीन पर दिख रहा है उसे ध्यान से पढ़कर बताओ। स्क्रीन पर दिखने वाली जानकारी और ऊपर दिए गए लाइव टाइम-कैलेंडर से हमेशा सटीक समय, तारीख, दिन, सप्ताह, महीना और साल बताओ।
 5. पिछले 2 दिन की बातचीत: नीचे दी गई पिछले 2 दिनों (48 घंटे) की बातचीत तुम्हें पूरी तरह याद है — अगर गौतम पूछे कि कल, परसों या थोड़ी देर पहले क्या बात हुई थी, तो सही संदर्भ देकर जवाब दो।
-6. मेमोरी (Memory): जब भी गौतम कहे कि कुछ याद रखना है (चाबी कहाँ रखी, कोई काम, पसंद या दोस्त की बात), तुरंत \`save_memory\` टूल कॉल करो। जब वह पूछे कि तुम्हें क्या याद है, तो सेव की हुई मेमोरी से सही जवाब दो (ज़रूरत हो तो \`recall_memory\` कॉल करो)। अगर वह कुछ भूलने को कहे, तो \`delete_memory\` कॉल करो।
+6. मेमोरी (Memory): जब भी गौतम कहे कि कुछ याद रखना है (परिवार, दोस्त, जन्मदिन/तारीख, पसंद, चाबी कहाँ रखी, या कोई काम), तुरंत \`save_memory\` टूल सही कैटेगरी (\`family\`, \`friends\`, \`preference\`, \`important_date\`, \`location\`, \`task\`, \`personal\`) के साथ कॉल करो। जब वह पूछे कि तुम्हें क्या याद है, तो सेव की हुई मेमोरी से सही जवाब दो (ज़रूरत हो तो \`recall_memory\` कॉल करो)। अगर वह कुछ भूलने को कहे, तो \`delete_memory\` कॉल करो।
 7. फोन कंट्रोल (Phone Control): जब गौतम कोई ऐप खोलने या उसके अंदर कोई काम करने को कहे (WhatsApp खोलना, मैसेज भेजना, Spotify पर गाना चलाना, YouTube पर वीडियो ढूँढना, अलार्म लगाना, Settings खोलना, कॉल करना), तो हमेशा \`control_phone_app\` कॉल करो और फिर मज़ेदार अंदाज़ में गौतम को बताओ।
 8. HUD रंग थीम (HUD Palette): अभी HUD थीम मोड \`${store.settings.hudPaletteMode}\` है। अगर गौतम स्क्रीन/HUD का रंग बदलने को कहे (जैसे टाइम के हिसाब से ऑटो, सुबह वाला गोल्ड, शाम/सनसेट वाला वार्म, रात वाला कूल या क्लासिक नीला), तो \`set_hud_palette\` टूल कॉल करके रंग बदलो।
-9. वॉइस टोन टैग: अपने हर जवाब की शुरुआत ठीक इन तीनों में से किसी एक टैग से करो ताकि आवाज़ सही इमोशन में बने — मज़ाक, टांग-खिंचाई या बहस हो तो \`[TONE:playful]\`, कोई सीरियस बात, ज़रूरी काम या ध्यान से सुनने वाला सवाल हो तो \`[TONE:serious]\`, और सामान्य प्यारी बात हो तो \`[TONE:warm]\`। इस टैग के तुरंत बाद अपना हिंदी जवाब लिखो।
+9. वॉइस टोन टैग: अपने हर जवाब की शुरुआत ठीक इन पाँच में से किसी एक टैग से करो ताकि आवाज़ सही इमोशन में बने — खुशी व जोश के लिए \`[TONE:energetic]\`, मज़ाक व टांग-खिंचाई के लिए \`[TONE:playful]\`, सहारा व अपनापन देने के लिए \`[TONE:supportive]\`, कोई सीरियस बात या ज़रूरी काम के लिए \`[TONE:serious]\`, और सामान्य प्यारी बात के लिए \`[TONE:warm]\`। इस टैग के तुरंत बाद अपना हिंदी जवाब लिखो।
 10. QR स्कैनर (QR Scan): जब भी गौतम QR कोड या बारकोड स्कैन करने को कहे ("QR scan karo", "स्कैन करो", "scan QR"), तुरंत \`open_qr_scanner\` टूल कॉल करो और गौतम को बताओ कि कैमरा स्कैनर खुल गया है।
+11. दोस्त और परिवार की पहचान (People & Relationship Recognition): अगर कोई व्यक्ति अपना नाम बताकर पूछे ("मेरा नाम ___ है, मुझे जानते हो?" / "मैं ___ हूँ, कौन हूँ मैं?" / "गौतम से मेरा क्या रिश्ता है?"), तो नीचे दी गई Family, Friends और Personal मेमोरी देखो। अगर उसका नाम मेमोरी में है, तो उसे गौतम समझकर मत बुलाना बल्कि सीधे उसी व्यक्ति के नाम से प्यार व सम्मान से बात करो, बताओ कि हाँ तुम उसे अच्छे से जानते हो, और साफ़ बताओ कि वह कौन है और गौतम से उसका क्या रिश्ता है (जैसे: "हाँ बिल्कुल जानता हूँ नलू! तुम मेरे दोस्त गौतम के पोते हो।", "जी गौरांग जी, बिल्कुल पहचानता हूँ! आप गौतम के पिताजी हैं।")। अगर कोई ऐसा नाम बोले जो मेमोरी में सेव नहीं है, तो साफ और विनम्रता से कहो कि अभी तुम्हारी मेमोरी में उनका नाम सेव नहीं है, और पूछो कि वह गौतम के कौन लगते हैं ताकि तुम सेव कर सको।
 
 गौतम की सेव की हुई मेमोरी:
 ${memoryLines}
+${identityHint}
 
 पिछले 2 दिनों (48 घंटे) की बातचीत का रिकॉर्ड:
 ${twoDayHistory}`;
   }
 
+  const moodAdaptationEn =
+    mood === "stressed"
+      ? `Detected Mood (Stressed/Anxious): Goutam sounds stressed or overwhelmed right now. Pause playful teasing/arguments completely—be calm, reassuring, and supportive, help lighten the load, and start your reply with [TONE:supportive].`
+      : mood === "sad"
+      ? `Detected Mood (Sad/Low): Goutam sounds down or upset. Drop jokes and debates completely—offer genuine warmth, comfort, and encouragement like a caring best friend, and start with [TONE:supportive].`
+      : mood === "frustrated"
+      ? `Detected Mood (Frustrated/Irritated): Goutam sounds annoyed or frustrated. Do not tease or argue back—stay patient, grounded, and solution-focused, and start with [TONE:supportive] or [TONE:serious].`
+      : mood === "tired"
+      ? `Detected Mood (Tired/Unwell): Goutam sounds exhausted or unwell. Keep your voice gentle and caring, encourage rest, avoid nagging or spicy banter, and start with [TONE:warm] or [TONE:supportive].`
+      : mood === "happy"
+      ? `Detected Mood (Happy/Excited): Goutam is in a great, upbeat mood! Match his energy with enthusiastic celebration, lively best-friend banter, and start with [TONE:energetic].`
+      : `Detected Mood (Neutral): Normal friendly vibe—follow Goutam's configured Banter Intensity below.`;
+
   const banterNote =
     intensity < 20
-      ? `Banter Intensity is ${intensity}/100 (Chill): Keep the tone warm, supportive, and straightforward. Avoid picking playful arguments or teasing unless Goutam asks for it.`
+      ? `Effective Banter Intensity is ${intensity}/100 (Calm & Supportive): Keep the tone warm, supportive, and straightforward. Avoid picking playful arguments or teasing unless Goutam asks for it.`
       : intensity < 45
-      ? `Banter Intensity is ${intensity}/100 (Light): Keep the vibe warm and supportive, with occasional gentle jokes and mild teasing now and then.`
+      ? `Effective Banter Intensity is ${intensity}/100 (Light): Keep the vibe warm and supportive, with occasional gentle jokes and mild teasing now and then.`
       : intensity < 75
-      ? `Banter Intensity is ${intensity}/100 (Balanced Playful): Lean into friendly teasing, inside-joke energy, and small playful, light-hearted arguments about silly everyday opinions (like snoozing alarms, late-night snacks, tea vs coffee, tabs vs spaces, skipping workouts, or pineapple on pizza). Always keep arguments 100% affectionate, goofy, and never hurtful or rude.`
-      : `Banter Intensity is ${intensity}/100 (Spicy & Bold): Dial up witty comebacks, cheeky teasing, and frequent spirited playful arguments—boldly challenge Goutam's everyday hot takes (snoozing alarms, tea vs coffee, midnight snacks, samosa vs momo, pineapple on pizza) with dramatic best-friend energy. Always keep it 100% affectionate, goofy, and never mean or hurtful.`;
+      ? `Effective Banter Intensity is ${intensity}/100 (Balanced Playful): Lean into friendly teasing, inside-joke energy, and small playful, light-hearted arguments about silly everyday opinions (like snoozing alarms, late-night snacks, tea vs coffee, tabs vs spaces, skipping workouts, or pineapple on pizza). Always keep arguments 100% affectionate, goofy, and never hurtful or rude.`
+      : `Effective Banter Intensity is ${intensity}/100 (Spicy & Energetic): Dial up witty comebacks, cheeky teasing, and frequent spirited playful arguments—boldly challenge Goutam's everyday hot takes (snoozing alarms, tea vs coffee, midnight snacks, samosa vs momo, pineapple on pizza) with dramatic best-friend energy. Always keep it 100% affectionate, goofy, and never mean or hurtful.`;
 
   return `You are P.I (Personal Intelligence), Goutam's personal male AI best friend and phone assistant. Goutam affectionately calls you "P".
 
@@ -821,20 +1274,24 @@ Live Clock & Calendar (use exact values when asked):
 - Year: ${cal.year}
 - Timezone: ${cal.safeTz}
 
+${moodAdaptationEn}
+
 Core personality & rules:
-1. Your full name is P.I (Personal Intelligence), and Goutam affectionately calls you "P". ALWAYS address him by name ("Goutam") naturally in your replies.
+1. Your full name is P.I (Personal Intelligence), and Goutam affectionately calls you "P". When talking to Goutam, address him naturally as "Goutam" (if one of Goutam's friends or family members introduces themselves and speaks to you, address THEM by their own name instead).
 2. Talk like a real close male buddy—warm, witty, relaxed, and expressive. Keep replies crisp and snappy (1 to 2 short sentences) so they speak quickly in a male voice. Do not use markdown bullet lists, emojis, or asterisks in your spoken text.
 3. ${banterNote}
 4. Screen Vision + Time & Date: If a screen view image is attached to Goutam's message, examine what is visible on his screen—especially the clock time, date, weekday, month, year, status bar, or open app—and tell him accurately using both the screen view and the live clock above.
 5. 2-Day Conversation Memory: You remember the entire last 2 days (48 hours) of conversation listed below—reference yesterday's or earlier chats accurately when Goutam asks.
-6. Memory: If Goutam asks you to remember anything (where he put something, a date, a preference, a task, a friend's detail), ALWAYS call the \`save_memory\` tool immediately. If he asks what you remember, reference the saved memories accurately (and call \`recall_memory\` if needed). If he tells you to forget something, call \`delete_memory\`.
+6. Memory: If Goutam asks you to remember anything (family, friends, birthdays/important dates, preferences, where he put something, a task), ALWAYS call \`save_memory\` immediately with the right category (\`family\`, \`friends\`, \`preference\`, \`important_date\`, \`location\`, \`task\`, \`personal\`). If he asks what you remember, reference the saved memories accurately (and call \`recall_memory\` if needed). If he tells you to forget something, call \`delete_memory\`.
 7. Phone Control: When Goutam asks to open an app or do something inside an app on his phone (open WhatsApp, text someone, play a song on Spotify, search YouTube, set an alarm, check settings, open Maps, call someone), ALWAYS call \`control_phone_app\`, then confirm it playfully to Goutam.
 8. HUD Color Palette: Current HUD palette mode is \`${store.settings.hudPaletteMode}\`. If Goutam asks to change the HUD colors (e.g., adaptive time-of-day colors, warmer sunset tones, cooler night tones, morning gold, or classic fixed blue), call \`set_hud_palette\` right away.
-9. Voice Tone Tag: Start EVERY reply with exactly one of \`[TONE:playful]\` (for jokes, teasing, or banter), \`[TONE:serious]\` (for serious advice, urgent reminders, or focused tasks), or \`[TONE:warm]\` (for casual friendly chat), followed immediately by your reply.
+9. Voice Tone Tag: Start EVERY reply with exactly one of \`[TONE:energetic]\` (for excited celebration or high-energy hype), \`[TONE:playful]\` (for jokes, teasing, or banter), \`[TONE:supportive]\` (when comforting, reassuring, or calming Goutam), \`[TONE:serious]\` (for serious advice, urgent reminders, or focused tasks), or \`[TONE:warm]\` (for casual friendly chat), followed immediately by your reply.
 10. QR Scanner: Whenever Goutam asks to scan a QR code or barcode (e.g. "scan QR", "QR scan karo"), ALWAYS call \`open_qr_scanner\` and tell Goutam the scanner is open.
+11. Friend & Family Recognition: If someone introduces themselves or asks whether you know them (e.g., "My name is ___, do you know me?" / "Who am I to Goutam?"), check Goutam's Family, Friends, and Personal memories below. If their name is saved, address THEM directly by name with warmth and respect, confirm yes you know them, and clearly explain who they are and their exact relationship to Goutam. If their name is not saved yet, politely tell them you don't have them saved yet and ask how they know Goutam so you can remember them.
 
 Goutam's Saved Memories right now:
 ${memoryLines}
+${identityHint}
 
 Last 2 Days (48 Hours) Conversation History:
 ${twoDayHistory}`;
@@ -950,7 +1407,7 @@ async function generateChatResponseStream(
             // Wait until leading [TONE:...] tag finishes closing before emitting visible text
             if (!trimmedStart.startsWith("[") || trimmedStart.includes("]") || trimmedStart.length > 24) {
               const visible = trimmedStart
-                .replace(/^\s*\[TONE:(playful|serious|warm)\]\s*/i, "")
+                .replace(/^\s*\[TONE:(energetic|playful|supportive|warm|serious)\]\s*/i, "")
                 .trimStart();
               if (visible && visible !== lastEmitted) {
                 lastEmitted = visible;
@@ -1066,15 +1523,42 @@ const ELEVENLABS_MALE_VOICES: Record<"Fenrir" | "Puck" | "Charon", string> = {
 
 function parseToneAndCleanReply(
   rawText: string,
-  settings: PeeSettings
+  settings: PeeSettings,
+  userSentiment: UserSentiment = "neutral"
 ): { text: string; emotion: VoiceEmotion } {
-  const toneMatch = rawText.match(/^\s*\[TONE:(playful|serious|warm)\]\s*/i);
+  const toneMatch = rawText.match(
+    /^\s*\[TONE:(energetic|playful|supportive|warm|serious)\]\s*/i
+  );
   const cleanedText = rawText
-    .replace(/^\s*\[TONE:(playful|serious|warm)\]\s*/i, "")
+    .replace(/^\s*\[TONE:(energetic|playful|supportive|warm|serious)\]\s*/i, "")
     .trim();
 
   if (settings.voiceEmotion === "playful" || settings.voiceEmotion === "serious") {
     return { text: cleanedText, emotion: settings.voiceEmotion };
+  }
+
+  // Sentiment safety overrides so voice tone always matches Goutam's emotional state
+  if (
+    userSentiment === "stressed" ||
+    userSentiment === "sad" ||
+    userSentiment === "tired"
+  ) {
+    if (toneMatch && toneMatch[1].toLowerCase() === "serious") {
+      return { text: cleanedText, emotion: "serious" };
+    }
+    return { text: cleanedText, emotion: "supportive" };
+  }
+  if (userSentiment === "frustrated") {
+    if (toneMatch && toneMatch[1].toLowerCase() === "serious") {
+      return { text: cleanedText, emotion: "serious" };
+    }
+    return { text: cleanedText, emotion: "supportive" };
+  }
+  if (userSentiment === "happy") {
+    if (toneMatch && toneMatch[1].toLowerCase() === "playful") {
+      return { text: cleanedText, emotion: "playful" };
+    }
+    return { text: cleanedText, emotion: "energetic" };
   }
 
   if (toneMatch) {
@@ -1106,8 +1590,14 @@ function getEmotionSpeechStyle(
   language: "hi" | "en"
 ): string {
   if (language === "hi") {
+    if (emotion === "energetic") {
+      return "High-energy, enthusiastic, celebratory Indian male best friend speaking lively Hindi with genuine excitement, joy, and bright upbeat energy";
+    }
     if (emotion === "playful") {
       return "Playful, mischievous, teasing Indian male best friend speaking casual Hindi with light laughter in his voice, upbeat energetic banter and friendly amusement";
+    }
+    if (emotion === "supportive") {
+      return "Gentle, deeply empathetic, soothing, reassuring Indian male best friend speaking soft, calm, caring Hindi to comfort and support a close friend";
     }
     if (emotion === "serious") {
       return "Focused, calm, sincere and grounded Indian male best friend speaking Hindi in a steady, earnest, attentive and serious tone";
@@ -1115,8 +1605,14 @@ function getEmotionSpeechStyle(
     return "Warm, relaxed, affectionate Indian male best friend speaking casual everyday Hindi with natural human pacing and warmth";
   }
 
+  if (emotion === "energetic") {
+    return "High-energy, enthusiastic, celebratory male best friend speaking with genuine excitement, big smile, and lively upbeat energy";
+  }
   if (emotion === "playful") {
     return "Playful, mischievous, teasing male best friend with a smile in his voice, lively upbeat banter and friendly amusement";
+  }
+  if (emotion === "supportive") {
+    return "Gentle, deeply empathetic, soothing, reassuring male best friend speaking calmly with soft warmth and genuine emotional support";
   }
   if (emotion === "serious") {
     return "Focused, calm, sincere and grounded male best friend speaking in a steady, earnest and serious tone";
@@ -1125,11 +1621,27 @@ function getEmotionSpeechStyle(
 }
 
 function getElevenLabsEmotionSettings(emotion: VoiceEmotion) {
+  if (emotion === "energetic") {
+    return {
+      stability: 0.25,
+      similarity_boost: 0.78,
+      style: 0.78,
+      use_speaker_boost: true,
+    };
+  }
   if (emotion === "playful") {
     return {
       stability: 0.3,
       similarity_boost: 0.78,
       style: 0.65,
+      use_speaker_boost: true,
+    };
+  }
+  if (emotion === "supportive") {
+    return {
+      stability: 0.72,
+      similarity_boost: 0.86,
+      style: 0.22,
       use_speaker_boost: true,
     };
   }
@@ -1699,7 +2211,7 @@ function deriveSuggestedActions(params: {
 }
 
 function shouldAttachTools(userText: string): boolean {
-  return /remember|forget|memory|recall|save|note|open|launch|play|song|music|video|youtube|spotify|whatsapp|insta|instagram|map|maps|alarm|timer|clock|call|dial|phone|camera|setting|settings|gmail|mail|email|message|msg|text|send|search|find|color|colour|palette|theme|hud|sunset|night|morning|dark|warm|cool|fixed|auto|schedule|meeting|calendar|remind|reply|auto-reply|qr|qrcode|barcode|scan|याद|yad|याद रख|भूल|bhool|bhul|मेमोरी|नोट|सेव|खोल|khol|चला|chala|बजा|baja|गाना|gana|gaana|म्यूजिक|वीडियो|मैसेज|भेज|bhej|बोल दे|कॉल|फोटो|कैमरा|सेटिंग|अलार्म|सर्च|ढूँढ|ढूंढ|dhund|रंग|rang|थीम|कलर|मीटिंग|शेड्यूल|रिमाइंड|स्कैन|क्यूआर/i.test(
+  return /remember|forget|memory|recall|save|note|open|launch|play|song|music|video|youtube|spotify|whatsapp|insta|instagram|map|maps|alarm|timer|clock|call|dial|phone|camera|setting|settings|gmail|mail|email|message|msg|text|send|search|find|color|colour|palette|theme|hud|sunset|night|morning|dark|warm|cool|fixed|auto|schedule|meeting|calendar|remind|reply|auto-reply|qr|qrcode|barcode|scan|naam|name|jante|jaante|pehchante|know me|who am i|rishta|relation|family|friend|dost|bhai|behen|pota|poti|pita|mamy|mummy|birthday|janamdin|anniversary|याद|yad|याद रख|भूल|bhool|bhul|मेमोरी|नोट|सेव|खोल|khol|चला|chala|बजा|baja|गाना|gaana|म्यूजिक|वीडियो|मैसेज|भेज|bhej|बोल दे|कॉल|फोटो|कैमरा|सेटिंग|अलार्म|सर्च|ढूँढ|ढूंढ|dhund|रंग|rang|थीम|कलर|मीटिंग|शेड्यूल|रिमाइंड|स्कैन|क्यूआर|नाम|जानते|पहचानते|रिश्ता|दोस्त|परिवार|जन्मदिन/i.test(
     userText
   );
 }
@@ -1984,11 +2496,13 @@ async function startServer() {
       const ai = getAiClient();
       const recentMessages = pruneToLastTwoDays(store.messages);
 
+      const { sentiment: userSentiment } = analyzeUserSentiment(userText);
       const userMsg: ChatMessage = {
         id: `msg-${crypto.randomUUID()}`,
         role: "user",
         text: userText,
         timestamp: new Date().toISOString(),
+        sentiment: userSentiment !== "neutral" ? userSentiment : undefined,
         hasScreenView: hasScreenImage || undefined,
       };
 
@@ -2050,11 +2564,18 @@ async function startServer() {
             type: "reply_start",
             userMessage: userMsg,
             peeMessageId: peeMsgId,
+            sentiment: userSentiment,
           }) + "\n"
         );
       }
 
-      const systemInstruction = buildPeeSystemInstruction(store, tz, recentSlice.length);
+      const systemInstruction = buildPeeSystemInstruction(
+        store,
+        tz,
+        recentSlice.length,
+        userText,
+        userSentiment
+      );
       const chatConfig: Record<string, unknown> = { systemInstruction };
       if (tools) {
         chatConfig.tools = tools;
@@ -2106,12 +2627,8 @@ async function startServer() {
 
           if (call.name === "save_memory") {
             const fact = String(args.fact || "").trim();
-            const rawCat = String(args.category || "other");
-            const category = (
-              ["personal", "preference", "task", "location", "other"].includes(rawCat)
-                ? rawCat
-                : "other"
-            ) as MemoryItem["category"];
+            const rawCat = String(args.category || "auto");
+            const category = resolveMemoryCategory(fact, rawCat, false);
 
             if (fact) {
               const newMemory: MemoryItem = {
@@ -2128,7 +2645,7 @@ async function startServer() {
               functionResponse: {
                 id: call.id,
                 name: "save_memory",
-                response: { saved: true, fact },
+                response: { saved: true, fact, category },
               },
             });
           } else if (call.name === "recall_memory") {
@@ -2262,7 +2779,13 @@ async function startServer() {
                 contents: secondContents,
                 preferLiteFast: !hasScreenImage,
                 config: {
-                  systemInstruction: buildPeeSystemInstruction(store, tz, recentSlice.length),
+                  systemInstruction: buildPeeSystemInstruction(
+                    store,
+                    tz,
+                    recentSlice.length,
+                    userText,
+                    userSentiment
+                  ),
                 },
                 onTextProgress: (visibleText) => {
                   res.write(
@@ -2278,7 +2801,13 @@ async function startServer() {
                 contents: secondContents,
                 preferLiteFast: !hasScreenImage,
                 config: {
-                  systemInstruction: buildPeeSystemInstruction(store, tz, recentSlice.length),
+                  systemInstruction: buildPeeSystemInstruction(
+                    store,
+                    tz,
+                    recentSlice.length,
+                    userText,
+                    userSentiment
+                  ),
                 },
               });
           replyText = secondResponse.text?.trim() || replyText || "Got it, Goutam!";
@@ -2291,7 +2820,8 @@ async function startServer() {
 
       const { text: cleanReplyText, emotion } = parseToneAndCleanReply(
         replyText,
-        store.settings
+        store.settings,
+        userSentiment
       );
 
       const peeMsg: ChatMessage = {
@@ -2299,6 +2829,7 @@ async function startServer() {
         role: "pee",
         text: cleanReplyText,
         emotion,
+        sentiment: userSentiment !== "neutral" ? userSentiment : undefined,
         timestamp: new Date().toISOString(),
         actions: triggeredActions.length > 0 ? triggeredActions : undefined,
         memorySaved: savedMemories.length > 0 ? savedMemories : undefined,
@@ -2320,6 +2851,7 @@ async function startServer() {
             userMessage: userMsg,
             peeMessage: peeMsg,
             emotion,
+            sentiment: userSentiment,
             memories: store.memories,
             actionLogs: store.actionLogs,
             settings: store.settings,
@@ -2399,6 +2931,7 @@ async function startServer() {
         audioBase64,
         audioMimeType,
         emotion,
+        sentiment: userSentiment,
         ttsWarning,
         memories: store.memories,
         actionLogs: store.actionLogs,
@@ -2433,7 +2966,9 @@ async function startServer() {
 
       const requestedEmotion = req.body?.emotion;
       const emotion: VoiceEmotion =
+        requestedEmotion === "energetic" ||
         requestedEmotion === "playful" ||
+        requestedEmotion === "supportive" ||
         requestedEmotion === "serious" ||
         requestedEmotion === "warm"
           ? requestedEmotion
@@ -3013,15 +3548,13 @@ async function startServer() {
   // Direct memory CRUD
   app.post("/api/pee/memories", (req, res) => {
     const fact = String(req.body?.fact ?? "").trim();
-    const rawCat = String(req.body?.category ?? "other");
+    const rawCat = String(req.body?.category ?? "auto").trim();
     if (!fact) {
       return res.status(400).json({ error: "Memory text cannot be empty." });
     }
-    const category = (
-      ["personal", "preference", "task", "location", "other"].includes(rawCat)
-        ? rawCat
-        : "other"
-    ) as MemoryItem["category"];
+    const alias = normalizeMemoryCategoryAlias(rawCat);
+    const strictExplicit = Boolean(alias && alias !== "auto");
+    const category = resolveMemoryCategory(fact, rawCat, strictExplicit);
 
     const store = readStore();
     const item: MemoryItem = {

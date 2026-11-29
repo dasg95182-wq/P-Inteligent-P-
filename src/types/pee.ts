@@ -2,12 +2,22 @@ export type MaleVoiceName = "Fenrir" | "Puck" | "Charon";
 
 export type AppTab = "assistant" | "memory" | "apps" | "settings" | "android";
 
-export type PeeStatus = "off" | "waking" | "listening" | "thinking" | "speaking" | "idle";
+export type PeeStatus = "off" | "waking" | "listening" | "thinking" | "speaking" | "idle" | "paused";
+
+export type MemoryCategory =
+  | "family"
+  | "friends"
+  | "preference"
+  | "important_date"
+  | "task"
+  | "location"
+  | "personal"
+  | "other";
 
 export interface MemoryItem {
   id: string;
   fact: string;
-  category: "personal" | "preference" | "task" | "location" | "other";
+  category: MemoryCategory;
   createdAt: string;
 }
 
@@ -22,7 +32,20 @@ export interface PhoneAction {
   timestamp: string;
 }
 
-export type VoiceEmotion = "playful" | "serious" | "warm";
+export type UserSentiment =
+  | "stressed"
+  | "sad"
+  | "frustrated"
+  | "tired"
+  | "happy"
+  | "neutral";
+
+export type VoiceEmotion =
+  | "energetic"
+  | "playful"
+  | "supportive"
+  | "warm"
+  | "serious";
 
 export type VoiceEmotionMode = "auto" | "playful" | "serious";
 
@@ -65,6 +88,7 @@ export interface ChatMessage {
   text: string;
   timestamp: string;
   emotion?: VoiceEmotion;
+  sentiment?: UserSentiment;
   hasScreenView?: boolean;
   incomingNotification?: IncomingNotificationMeta;
   actions?: PhoneAction[];

@@ -56,6 +56,11 @@ declare global {
   }
 }
 
+const SHUSH_KEYWORD_RE =
+  /\b(shush+|shh+|hush+|quiet|be quiet|shut up|silence|stop talking|stop speaking|pause)\b|चुप(?:\s+हो(?:\s+जाओ?)?)?|शांत(?:\s+हो)?|बोलना\s+बंद/i;
+const RESUME_KEYWORD_RE =
+  /\b(resume|unpause|continue|wake up|start talking|unmute|talk again)\b|फिर\s+से\s+बोल|बोलो\s+पी|सुनो\s+पी/i;
+
 const NAV_ITEMS: { id: AppTab; label: string; shortLabel?: string; icon: typeof Mic }[] = [
   { id: "assistant", label: "Assistant", icon: Mic },
   { id: "memory", label: "Memory", icon: Brain },
@@ -118,11 +123,13 @@ export default function App() {
 
   const isOnRef = useRef(false);
   const statusRef = useRef<PeeStatus>("off");
+  const isPausedRef = useRef(false);
   const alwaysOnMicRef = useRef(true);
   const unlimitedTalkRef = useRef(true);
   const manualMicPausedRef = useRef(false);
   const micBlockedRef = useRef(false);
   const micRestartTimerRef = useRef<number | null>(null);
+  const lastInterruptAtRef = useRef(0);
   const lowBatteryNotifiedRef = useRef(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
@@ -251,7 +258,7 @@ export default function App() {
 
   const enqueuePcmChunks = useCallback(
     (pcmBase64List: string[]) => {
-      if (pcmBase64List.length === 0) return;
+      if (pcmBase64List.length === 0 || isPausedRef.current) return;
       const ctx = ensureAudioContext();
       if (!ctx) return;
 
@@ -307,6 +314,9 @@ export default function App() {
     if (warningMessage) {
       setErrorMsg(warningMessage);
     }
+    if (isPausedRef.current) {
+      return;
+    }
     const ctx = audioCtxRef.current;
     const remainingMs = ctx
       ? Math.max(0, (nextPlayTimeRef.current - ctx.currentTime) * 1000)
@@ -315,7 +325,7 @@ export default function App() {
       window.clearTimeout(pcmEndTimerRef.current);
     }
     if (remainingMs <= 30) {
-      if (isOnRef.current) {
+      if (isOnRef.current && !isPausedRef.current) {
         setStatus("idle");
         resumeUnlimitedListeningRef.current();
       }
@@ -323,7 +333,7 @@ export default function App() {
     }
     pcmEndTimerRef.current = window.setTimeout(() => {
       pcmEndTimerRef.current = null;
-      if (isOnRef.current) {
+      if (isOnRef.current && !isPausedRef.current) {
         setStatus("idle");
         resumeUnlimitedListeningRef.current();
       }
@@ -338,6 +348,7 @@ export default function App() {
       emotion?: VoiceEmotion,
       options?: { allowFetch?: boolean; warningMessage?: string | null }
     ) => {
+      if (isPausedRef.current) return;
       if (!isOnRef.current && !preloadedBase64 && !options?.allowFetch) return;
       stopSpeechOutput();
 
@@ -348,12 +359,13 @@ export default function App() {
         if (options?.warningMessage) {
           setErrorMsg(options.warningMessage);
         }
-        if (isOnRef.current) {
+        if (isOnRef.current && !isPausedRef.current) {
           setStatus("idle");
         }
         return;
       }
 
+      if (isPausedRef.current) return;
       setStatus("speaking");
 
       try {
@@ -421,7 +433,7 @@ export default function App() {
             : "Could not play P.I's voice right now.";
         setErrorMsg(msg);
       } finally {
-        if (isOnRef.current) {
+        if (isOnRef.current && !isPausedRef.current) {
           setStatus("idle");
           resumeUnlimitedListeningRef.current();
         }
@@ -699,8 +711,43 @@ export default function App() {
     []
   );
 
+  const haltAndPauseAssistant = useCallback(() => {
+    lastInterruptAtRef.current = Date.now();
+    if (streamAbortRef.current) {
+      streamAbortRef.current.abort();
+      streamAbortRef.current = null;
+    }
+    clearStreamingDraft();
+    stopSpeechOutput();
+    isPausedRef.current = true;
+    statusRef.current = "paused";
+    setStatus("paused");
+    resumeUnlimitedListeningRef.current();
+  }, [clearStreamingDraft, stopSpeechOutput]);
+
+  const resumeAssistantFromPause = useCallback(() => {
+    lastInterruptAtRef.current = Date.now();
+    isPausedRef.current = false;
+    manualMicPausedRef.current = false;
+    if (!isOnRef.current) {
+      setIsOn(true);
+      isOnRef.current = true;
+    }
+    statusRef.current = "idle";
+    setStatus("idle");
+    resumeUnlimitedListeningRef.current();
+  }, []);
+
   const handleSendMessage = useCallback(
     async (text: string) => {
+      const trimmedCommand = text.trim();
+      if (SHUSH_KEYWORD_RE.test(trimmedCommand)) {
+        haltAndPauseAssistant();
+        return;
+      }
+      if (isPausedRef.current) {
+        isPausedRef.current = false;
+      }
       setErrorMsg(null);
       unlockAudio();
       stopSpeechOutput();
@@ -718,7 +765,6 @@ export default function App() {
       }
       setStatus("thinking");
 
-      const trimmedCommand = text.trim();
       if (/\b(open|start|launch)?\s*(the\s+)?qr(\s+code)?\s*(scanner|scan)?\b|\bscan\s*(the\s+|a\s+|my\s+)?(qr|barcode)\b|qr\s*(स्कैन|खोल|चला)|स्कैनर\s*खोल/i.test(trimmedCommand)) {
         setIsQrScannerOpen(true);
       }
@@ -1113,7 +1159,7 @@ export default function App() {
   }, [handleTriggerLowBatteryAlert]);
 
   useEffect(() => {
-    if (!isOn || !settings.announceIncomingMsgs) return;
+    if (!isOn || status === "paused" || !settings.announceIncomingMsgs) return;
     let cancelled = false;
     const poll = async () => {
       try {
@@ -1130,7 +1176,7 @@ export default function App() {
         };
         if (!data.items || data.items.length === 0 || cancelled) return;
         for (const item of data.items) {
-          if (cancelled) break;
+          if (cancelled || isPausedRef.current) break;
           setMessages((prev) => [...prev, item.peeMessage]);
           await playMaleAudio(
             item.peeMessage.text,
@@ -1152,28 +1198,78 @@ export default function App() {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [isLowPowerActive, isOn, playMaleAudio, settings.announceIncomingMsgs]);
+  }, [isLowPowerActive, isOn, playMaleAudio, settings.announceIncomingMsgs, status]);
 
   const startSpeechRecognition = useCallback(() => {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec || micBlockedRef.current) return false;
-    if (statusRef.current === "speaking" || statusRef.current === "thinking" || statusRef.current === "waking") {
-      return false;
-    }
 
     try {
       stopListening();
       const rec = new SpeechRec();
       rec.continuous = false;
-      rec.interimResults = false;
+      // Enable interimResults so "shush" / "quiet" interrupts audio instantaneously
+      rec.interimResults = true;
       rec.lang = settings.language === "hi" ? "hi-IN" : "en-US";
 
       rec.onresult = (event) => {
-        const last = event.results[event.results.length - 1];
-        const transcript = last?.[0]?.transcript?.trim();
-        if (transcript) {
+        let interimOrFinalText = "";
+        let hasFinal = false;
+        let finalText = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const result = event.results[i];
+          const piece = result?.[0]?.transcript?.trim() || "";
+          if (piece) {
+            interimOrFinalText += (interimOrFinalText ? " " : "") + piece;
+          }
+          if (result?.isFinal) {
+            hasFinal = true;
+            finalText += (finalText ? " " : "") + piece;
+          }
+        }
+        const candidate = interimOrFinalText.trim();
+        if (!candidate) return;
+
+        // Instant "shush" / "quiet" detection on interim OR final speech results
+        if (SHUSH_KEYWORD_RE.test(candidate)) {
+          if (Date.now() - lastInterruptAtRef.current > 600) {
+            haltAndPauseAssistant();
+            try {
+              rec.stop();
+            } catch {
+              // ignore
+            }
+          }
+          return;
+        }
+
+        // While paused, only listen for a resume voice command; ignore ambient chatter
+        if (isPausedRef.current) {
+          if (RESUME_KEYWORD_RE.test(candidate)) {
+            if (Date.now() - lastInterruptAtRef.current > 600) {
+              resumeAssistantFromPause();
+              try {
+                rec.stop();
+              } catch {
+                // ignore
+              }
+            }
+          }
+          return;
+        }
+
+        // Ignore echo / background speech while P.I is speaking, waking, or thinking
+        if (
+          statusRef.current === "speaking" ||
+          statusRef.current === "waking" ||
+          statusRef.current === "thinking"
+        ) {
+          return;
+        }
+
+        if (hasFinal && finalText.trim()) {
           setIsListening(false);
-          void handleSendMessage(transcript);
+          void handleSendMessage(finalText.trim());
         }
       };
 
@@ -1190,10 +1286,7 @@ export default function App() {
         const shouldKeepListening =
           (alwaysOnMicRef.current || (isOnRef.current && unlimitedTalkRef.current)) &&
           !manualMicPausedRef.current &&
-          !micBlockedRef.current &&
-          statusRef.current !== "speaking" &&
-          statusRef.current !== "thinking" &&
-          statusRef.current !== "waking";
+          !micBlockedRef.current;
         if (shouldKeepListening) {
           if (micRestartTimerRef.current !== null) {
             window.clearTimeout(micRestartTimerRef.current);
@@ -1208,7 +1301,7 @@ export default function App() {
       recognitionRef.current = rec;
       rec.start();
       setIsListening(true);
-      if (isOnRef.current) {
+      if (isOnRef.current && (statusRef.current === "idle" || statusRef.current === "off")) {
         setStatus("listening");
       }
       return true;
@@ -1216,7 +1309,13 @@ export default function App() {
       setIsListening(false);
       return false;
     }
-  }, [handleSendMessage, settings.language, stopListening]);
+  }, [
+    haltAndPauseAssistant,
+    handleSendMessage,
+    resumeAssistantFromPause,
+    settings.language,
+    stopListening,
+  ]);
 
   useEffect(() => {
     resumeUnlimitedListeningRef.current = () => {
@@ -1225,12 +1324,7 @@ export default function App() {
       if (!canListen || manualMicPausedRef.current || micBlockedRef.current) {
         return;
       }
-      if (
-        statusRef.current === "speaking" ||
-        statusRef.current === "thinking" ||
-        statusRef.current === "waking" ||
-        recognitionRef.current
-      ) {
+      if (recognitionRef.current) {
         return;
       }
       if (micRestartTimerRef.current !== null) {
@@ -1240,14 +1334,7 @@ export default function App() {
         micRestartTimerRef.current = null;
         const stillCanListen =
           alwaysOnMicRef.current || (isOnRef.current && unlimitedTalkRef.current);
-        if (
-          stillCanListen &&
-          !manualMicPausedRef.current &&
-          !micBlockedRef.current &&
-          statusRef.current !== "speaking" &&
-          statusRef.current !== "thinking" &&
-          statusRef.current !== "waking"
-        ) {
+        if (stillCanListen && !manualMicPausedRef.current && !micBlockedRef.current) {
           startSpeechRecognition();
         }
       }, 150);
@@ -1342,6 +1429,10 @@ export default function App() {
   const handleToggleMic = useCallback(() => {
     setErrorMsg(null);
     micBlockedRef.current = false;
+    if (isPausedRef.current) {
+      resumeAssistantFromPause();
+      return;
+    }
     if (!isOnRef.current) {
       setIsOn(true);
       isOnRef.current = true;
@@ -1357,7 +1448,13 @@ export default function App() {
     if (!started) {
       void toggleMicFallbackRecorder();
     }
-  }, [isListening, startSpeechRecognition, stopListening, toggleMicFallbackRecorder]);
+  }, [
+    isListening,
+    resumeAssistantFromPause,
+    startSpeechRecognition,
+    stopListening,
+    toggleMicFallbackRecorder,
+  ]);
 
   const acquireBackgroundSession = useCallback(async () => {
     try {
@@ -1378,16 +1475,14 @@ export default function App() {
         album: "Background Voice Mode",
       });
       navigator.mediaSession.setActionHandler("play", () => {
-        manualMicPausedRef.current = false;
+        resumeAssistantFromPause();
         startSpeechRecognition();
       });
       navigator.mediaSession.setActionHandler("pause", () => {
-        manualMicPausedRef.current = true;
-        stopListening();
-        stopSpeechOutput();
+        haltAndPauseAssistant();
       });
     }
-  }, [startSpeechRecognition, stopListening, stopSpeechOutput]);
+  }, [haltAndPauseAssistant, resumeAssistantFromPause, startSpeechRecognition]);
 
   // Keep wake lock active across tab visibility switches during unlimited talking sessions
   useEffect(() => {
@@ -1415,11 +1510,17 @@ export default function App() {
   const handleTogglePower = useCallback(async () => {
     setErrorMsg(null);
 
+    if (isPausedRef.current) {
+      resumeAssistantFromPause();
+      return;
+    }
+
     if (isOn) {
       if (streamAbortRef.current) {
         streamAbortRef.current.abort();
         streamAbortRef.current = null;
       }
+      isPausedRef.current = false;
       manualMicPausedRef.current = !alwaysOnMicRef.current;
       clearStreamingDraft();
       setIsOn(false);
@@ -1438,6 +1539,7 @@ export default function App() {
     unlockAudio();
     stopSpeechOutput();
     clearStreamingDraft();
+    isPausedRef.current = false;
     manualMicPausedRef.current = false;
     micBlockedRef.current = false;
     if (streamAbortRef.current) {
@@ -1555,7 +1657,7 @@ export default function App() {
   }, []);
 
   const handleAddMemory = useCallback(
-    async (fact: string, category: MemoryItem["category"]) => {
+    async (fact: string, category: MemoryItem["category"] | "auto") => {
       const res = await fetch("/api/pee/memories", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

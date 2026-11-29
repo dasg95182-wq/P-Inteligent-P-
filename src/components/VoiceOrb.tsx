@@ -1,4 +1,4 @@
-import { Power, Mic, Volume2, Loader2 } from "lucide-react";
+import { Power, Mic, Volume2, Loader2, PauseCircle } from "lucide-react";
 import type { PeeStatus } from "../types/pee";
 
 interface VoiceOrbProps {
@@ -28,14 +28,19 @@ export function VoiceOrb({
   isCharging,
   onTogglePower,
 }: VoiceOrbProps) {
+  const isPaused = status === "paused";
+
   const statusLabel = (() => {
+    if (isPaused) {
+      return "Paused · Shush/Quiet detected — Say 'resume' or tap Resume";
+    }
     if (!isOn || status === "off") {
       return alwaysOnMic && isListening
         ? "Always-On Mic Listening · Call me P anytime"
         : "Standby · Tap button to turn P.I on";
     }
     if (status === "waking") return "Waking up · P is saying hi to Goutam";
-    if (status === "speaking") return `Speaking · ${voiceName} male voice`;
+    if (status === "speaking") return `Speaking · ${voiceName} male voice (say "shush" or "quiet" to stop)`;
     if (status === "thinking") return "Thinking · P is working on it";
     if (isListening || status === "listening") {
       return alwaysOnMic
@@ -50,7 +55,10 @@ export function VoiceOrb({
   })();
 
   const isAnimating =
-    (isOn && (status === "speaking" || status === "waking")) || isListening || status === "listening";
+    !isPaused &&
+    ((isOn && (status === "speaking" || status === "waking")) ||
+      isListening ||
+      status === "listening");
 
   return (
     <div className="flex flex-col items-center justify-center py-6 px-4 rounded-3xl bg-[var(--hud-surface)] border border-white/8 transition-colors duration-500">
@@ -65,15 +73,19 @@ export function VoiceOrb({
         <button
           type="button"
           onClick={onTogglePower}
-          aria-pressed={isOn}
-          aria-label={isOn ? "Turn P.I off" : "Turn P.I on"}
+          aria-pressed={isOn && !isPaused}
+          aria-label={isPaused ? "Resume P.I" : isOn ? "Turn P.I off" : "Turn P.I on"}
           className={`relative z-10 flex flex-col items-center justify-center w-36 h-36 rounded-full transition-all duration-200 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hud-accent-text)] focus-visible:ring-offset-4 focus-visible:ring-offset-[var(--hud-surface)] active:scale-[0.97] ${
-            isOn
+            isPaused
+              ? "bg-amber-500/20 text-amber-200 border border-amber-400/50 hover:bg-amber-500/30"
+              : isOn
               ? "bg-[var(--hud-accent)] text-white shadow-lg border border-[var(--hud-border-accent)] hover:bg-[var(--hud-accent-hover)]"
               : "bg-[var(--hud-surface-alt)] text-slate-200 border border-white/12 hover:brightness-110 hover:border-white/20"
           }`}
         >
-          {status === "thinking" || status === "waking" ? (
+          {isPaused ? (
+            <PauseCircle className="w-8 h-8 mb-1.5" />
+          ) : status === "thinking" || status === "waking" ? (
             <Loader2 className="w-8 h-8 mb-1.5 animate-spin" />
           ) : status === "speaking" ? (
             <Volume2 className="w-8 h-8 mb-1.5" />
@@ -83,12 +95,12 @@ export function VoiceOrb({
             <Power className="w-8 h-8 mb-1.5" />
           )}
           <span className="font-display text-base font-semibold tracking-tight whitespace-nowrap">
-            {isOn ? "Turn Off" : "Turn On"}
+            {isPaused ? "Resume" : isOn ? "Turn Off" : "Turn On"}
           </span>
         </button>
       </div>
 
-      {(status === "speaking" || isListening) && (
+      {!isPaused && (status === "speaking" || isListening) && (
         <div
           aria-hidden="true"
           className="flex items-center justify-center gap-1.5 h-5 mt-3"
@@ -111,6 +123,12 @@ export function VoiceOrb({
         <span>Male voice: {voiceName}</span>
         <span aria-hidden="true">·</span>
         <span>{wakeLockActive ? "Background lock active" : "Background ready"}</span>
+        {isPaused && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="text-amber-300">Paused (Shush/Quiet)</span>
+          </>
+        )}
         {alwaysOnMic && (
           <>
             <span aria-hidden="true">·</span>

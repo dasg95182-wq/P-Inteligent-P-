@@ -1,9 +1,45 @@
 {
   "memories": [
     {
+      "id": "mem-c49d7485-61f5-4f1d-b620-0a4def013b65",
+      "fact": "Gudu (गुडु) गौतम का छोटा भाई (Younger Brother / Chhota Bhai) है।",
+      "category": "family",
+      "createdAt": "2026-11-29T12:20:05.715Z"
+    },
+    {
+      "id": "mem-91785dd1-2552-45a2-a2b4-e39c4183ce59",
+      "fact": "Biswajit और Mukesh दोनों गौतम के बड़े भाई (Elder Brothers / Bade Bhai) हैं।",
+      "category": "family",
+      "createdAt": "2026-11-29T12:20:05.711Z"
+    },
+    {
+      "id": "mem-19a8648e-244c-4a50-a4b1-19a8ede556f7",
+      "fact": "Mamali और Jhili दोनों गौतम की बहनें (Sisters / Behen) हैं।",
+      "category": "family",
+      "createdAt": "2026-11-29T12:20:05.705Z"
+    },
+    {
+      "id": "mem-c23b3534-7ccc-41ea-88f2-18417a600618",
+      "fact": "गौतम की मम्मी (Mother / Mamy) का नाम Sabita (सविता) है।",
+      "category": "family",
+      "createdAt": "2026-11-29T12:20:05.700Z"
+    },
+    {
+      "id": "mem-6bbb2714-2880-4dd6-b799-0efce187c871",
+      "fact": "गौतम के पिता (Father / Pita) का नाम Gouranga (गौरांग) है।",
+      "category": "family",
+      "createdAt": "2026-11-29T12:20:05.695Z"
+    },
+    {
+      "id": "mem-147d1710-b1e2-4b82-a586-ef9131ce0573",
+      "fact": "गौतम के पोते (Grandsons / Pota): Nalu, Sanu, Munu, Sonu, Kanhu और Rahul।",
+      "category": "family",
+      "createdAt": "2026-11-29T12:20:05.689Z"
+    },
+    {
       "id": "mem-04bd4493-2c79-4bfc-bbe9-7a2069b87bfd",
       "fact": "Rahul ne kal (Monday, 30 November 2026) shaam 5 baje meeting rakhi hai.",
-      "category": "task",
+      "category": "important_date",
       "createdAt": "2026-11-29T10:55:04.747Z"
     },
     {
@@ -515,6 +551,166 @@
           "label": "Scan QR Code",
           "sublabel": "Camera",
           "prompt": "P, QR कोड स्कैन करो।"
+        }
+      ]
+    },
+    {
+      "id": "msg-3d9ba0a8-1af9-4623-86f8-ccee697651be",
+      "role": "user",
+      "text": "P, mere pota, pita, mamy, behen, bade bhai aur chhota bhai sabke naam batao",
+      "timestamp": "2026-11-29T12:20:05.748Z"
+    },
+    {
+      "id": "msg-8a44ffb9-a274-4e47-9cb1-91096b60bfc1",
+      "role": "pee",
+      "text": "गौतम भाई, तुझे अपने परिवार के नाम याद दिलाने के लिए मैं हूँ ना! तेरे पोते हैं नलू, सानू, मुनू, सोनू, कान्हू और राहुल, तेरे पिता गौरांग हैं और मम्मी का नाम सविता है। बहनें तुम्हारी ममाली और झिली हैं, जबकि बड़े भाई बिस्वजीत और मुकेश हैं और छोटा भाई गुड्डू है, अब तो याद रहेगा ना मेरे दोस्त?",
+      "emotion": "warm",
+      "timestamp": "2026-11-29T12:20:07.226Z",
+      "suggestedActions": [
+        {
+          "id": "sug-496fe954-85a5-4b11-91a2-f4c0bdd24288",
+          "kind": "auto_reply",
+          "label": "Auto Reply · Rahul",
+          "sublabel": "WhatsApp",
+          "targetName": "Rahul",
+          "appName": "WhatsApp",
+          "prompt": "P, हमारी पिछली बातचीत के हिसाब से Rahul को WhatsApp पर एक सही auto-reply तैयार करके भेजो।"
+        },
+        {
+          "id": "sug-09f01b39-881a-4732-bf8d-00771204511e",
+          "kind": "send_message",
+          "label": "Send Message · Rahul",
+          "sublabel": "WhatsApp",
+          "targetName": "Rahul",
+          "appName": "WhatsApp",
+          "prompt": "P, Rahul को WhatsApp पर मैसेज भेजने के लिए तैयार करो।"
+        },
+        {
+          "id": "sug-b2ff28a2-86bd-4fdb-a166-8917e1ffebc3",
+          "kind": "save_memory",
+          "label": "Save to Memory",
+          "sublabel": "Vault",
+          "prompt": "P, अभी की ज़रूरी बात को मेमोरी में सेव कर लो।"
+        }
+      ]
+    },
+    {
+      "id": "msg-ca593945-7e40-4b6c-8c85-5e86df005c35",
+      "role": "user",
+      "text": "Mera naam Nalu hai, mujhe jante ho kya?",
+      "timestamp": "2026-11-29T12:29:59.607Z"
+    },
+    {
+      "id": "msg-048397a2-c00d-495c-b1bf-29da612ce3e8",
+      "role": "pee",
+      "text": "हाँ बिल्कुल जानता हूँ नलू! तुम मेरे दोस्त गौतम के पोते हो, और तुम्हारा नाम मेरी मेमोरी में अच्छे से सेव है। बताओ नलू, आज दादाजी के साथ क्या मस्ती चल रही है?",
+      "emotion": "warm",
+      "timestamp": "2026-11-29T12:30:02.804Z",
+      "suggestedActions": [
+        {
+          "id": "sug-fe49b976-bee0-4a43-860b-b23802163f0e",
+          "kind": "auto_reply",
+          "label": "Auto Reply · Friend",
+          "sublabel": "WhatsApp",
+          "targetName": "Friend",
+          "appName": "WhatsApp",
+          "prompt": "P, हमारी पिछली बातचीत के हिसाब से Friend को WhatsApp पर एक सही auto-reply तैयार करके भेजो।"
+        },
+        {
+          "id": "sug-a04d49f4-f4f4-4d3b-97a1-f1a1e14c5ca3",
+          "kind": "send_message",
+          "label": "Send Message · Friend",
+          "sublabel": "WhatsApp",
+          "targetName": "Friend",
+          "appName": "WhatsApp",
+          "prompt": "P, Friend को WhatsApp पर मैसेज भेजने के लिए तैयार करो।"
+        },
+        {
+          "id": "sug-7b865b91-bac8-4950-916a-d386249831b3",
+          "kind": "schedule_meeting",
+          "label": "Schedule Meeting",
+          "sublabel": "Calendar",
+          "appName": "Google Calendar",
+          "prompt": "P, मेरी अगली मीटिंग या प्लान Google Calendar में शेड्यूल करो।"
+        }
+      ]
+    },
+    {
+      "id": "msg-63b796d3-da8f-40fe-b1b1-dbea61f73c19",
+      "role": "user",
+      "text": "Mera naam Gouranga hai, Goutam se mera kya rishta hai?",
+      "timestamp": "2026-11-29T12:30:02.953Z"
+    },
+    {
+      "id": "msg-e3d5c938-00e3-4d89-b471-7b71f8cd07ee",
+      "role": "pee",
+      "text": "जी गौरांग जी, बिल्कुल पहचानता हूँ! आप गौतम के आदरणीय पिताजी हैं। आपका नाम मेरी मेमोरी में बिल्कुल सुरक्षित है, और गौतम के साथ आपका रिश्ता बहुत ही खास है। बताइए मैं आज आपकी क्या सेवा कर सकता हूँ?",
+      "emotion": "serious",
+      "timestamp": "2026-11-29T12:30:13.334Z",
+      "suggestedActions": [
+        {
+          "id": "sug-d57a2c39-8658-4e2d-85e7-26ecb5839a8f",
+          "kind": "auto_reply",
+          "label": "Auto Reply",
+          "sublabel": "WhatsApp",
+          "appName": "WhatsApp",
+          "prompt": "P, हमारी पिछली बातचीत के हिसाब से WhatsApp पर एक सही auto-reply तैयार करके भेजो।"
+        },
+        {
+          "id": "sug-571e9fe3-c3cc-4229-bf27-f90a3f0a8a95",
+          "kind": "send_message",
+          "label": "Send Message",
+          "sublabel": "WhatsApp",
+          "appName": "WhatsApp",
+          "prompt": "P, WhatsApp पर मैसेज भेजने के लिए तैयार करो।"
+        },
+        {
+          "id": "sug-b8808b8f-39a9-4dce-82b7-bc614391888c",
+          "kind": "schedule_meeting",
+          "label": "Schedule Meeting",
+          "sublabel": "Calendar",
+          "appName": "Google Calendar",
+          "prompt": "P, मेरी अगली मीटिंग या प्लान Google Calendar में शेड्यूल करो।"
+        }
+      ]
+    },
+    {
+      "id": "msg-912a465e-afe4-4bc2-af44-a466992d5ffb",
+      "role": "user",
+      "text": "Mera naam Rohan hai, mujhe jante ho kya?",
+      "timestamp": "2026-11-29T12:30:13.341Z"
+    },
+    {
+      "id": "msg-f3d028b9-48af-4810-8fe3-443686285c99",
+      "role": "pee",
+      "text": "रोहन भाई, अभी मेरे डेटाबेस में तुम्हारा नाम सेव नहीं है। तुम गौतम के कौन लगते हो? मुझे बताओ ताकि मैं तुम्हें याद रख सकूँ और अगली बार से तुम्हें भी पहचान सकूँ।",
+      "emotion": "warm",
+      "timestamp": "2026-11-29T12:30:14.688Z",
+      "suggestedActions": [
+        {
+          "id": "sug-abbf93b6-5178-4066-8ba2-5a868ba31cc5",
+          "kind": "auto_reply",
+          "label": "Auto Reply · Bhai",
+          "sublabel": "WhatsApp",
+          "targetName": "Bhai",
+          "appName": "WhatsApp",
+          "prompt": "P, हमारी पिछली बातचीत के हिसाब से Bhai को WhatsApp पर एक सही auto-reply तैयार करके भेजो।"
+        },
+        {
+          "id": "sug-8f78c5cd-4f19-43d2-8ff0-e6471d7d57ac",
+          "kind": "send_message",
+          "label": "Send Message · Bhai",
+          "sublabel": "WhatsApp",
+          "targetName": "Bhai",
+          "appName": "WhatsApp",
+          "prompt": "P, Bhai को WhatsApp पर मैसेज भेजने के लिए तैयार करो।"
+        },
+        {
+          "id": "sug-23f2eaff-3958-4c57-a4df-d3947f298551",
+          "kind": "save_memory",
+          "label": "Save to Memory",
+          "sublabel": "Vault",
+          "prompt": "P, अभी की ज़रूरी बात को मेमोरी में सेव कर लो।"
         }
       ]
     }

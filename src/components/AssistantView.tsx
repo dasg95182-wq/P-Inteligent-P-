@@ -314,15 +314,21 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
         }`}
       >
         <div className="flex items-center justify-between gap-3 mb-1">
-          <span className="text-xs font-medium opacity-75">
+          <span className="text-xs font-medium opacity-80">
             {msg.role === "user"
-              ? msg.hasScreenView
-                ? "Goutam · Screen shared"
-                : "Goutam"
+              ? [
+                  "Goutam",
+                  msg.hasScreenView ? "Screen shared" : null,
+                  msg.sentiment && msg.sentiment !== "neutral"
+                    ? `${msg.sentiment} mood`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
               : msg.incomingNotification
               ? `P.I · ${msg.incomingNotification.appName} from ${msg.incomingNotification.sender}`
               : msg.emotion
-              ? `P.I · ${msg.emotion}`
+              ? `P.I · ${msg.emotion} tone`
               : "P.I"}
           </span>
           <span className="text-[11px] opacity-60 font-mono-tabular">
@@ -766,8 +772,10 @@ export function AssistantView({
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
             placeholder={
-              isListening
-                ? "Listening to Goutam..."
+              status === "paused"
+                ? "Paused · Say 'resume' or type to continue..."
+                : isListening
+                ? "Listening to Goutam (say 'shush' or 'quiet' to pause)..."
                 : isRecordingFallback
                 ? "Recording voice... tap mic to send"
                 : "Ask P anything, Goutam..."
