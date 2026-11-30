@@ -21,6 +21,12 @@ import {
   MapPin,
   Zap,
   QrCode,
+  BellPlus,
+  CalendarClock,
+  Sparkles,
+  FileText,
+  Globe,
+  Shield,
 } from "lucide-react";
 import { VoiceOrb } from "./VoiceOrb";
 import { HUD_PALETTE_META } from "../utils/hudTheme";
@@ -65,6 +71,13 @@ interface AssistantViewProps {
   onClearUploadedScreen: () => void;
   onUpdateSettings: (patch: Partial<PeeSettings>) => Promise<void>;
   onOpenQrScanner: () => void;
+  voiceNotice?: { kind: "verified" | "rejected"; text: string } | null;
+  onOpenVoiceLockSetup?: () => void;
+  attachedDocument?: { name: string; text: string } | null;
+  attachedWebpageUrl?: string | null;
+  onSelectDocumentFile?: (file: File) => void;
+  onSetAttachedWebpageUrl?: (url: string | null) => void;
+  onClearAttachedExternal?: () => void;
 }
 
 const QUICK_PROMPTS_HI = [
@@ -337,6 +350,16 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
         </div>
         <p>{msg.text}</p>
 
+        {msg.externalSource && (
+          <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-emerald-500/12 border border-emerald-400/25 text-[11px] text-emerald-200">
+            <Shield className="w-3 h-3 shrink-0" />
+            <span>
+              Data-only guard · {msg.externalSource.kind === "webpage" ? "Webpage" : "Doc"}:{" "}
+              {msg.externalSource.label}
+            </span>
+          </div>
+        )}
+
         {msg.role === "pee" && !isStreaming && (
           <div className="mt-2 pt-2 border-t border-white/8 flex items-center justify-end">
             <button
@@ -419,11 +442,21 @@ export function AssistantView({
   onClearUploadedScreen,
   onUpdateSettings,
   onOpenQrScanner,
+  voiceNotice = null,
+  onOpenVoiceLockSetup,
+  attachedDocument = null,
+  attachedWebpageUrl = null,
+  onSelectDocumentFile,
+  onSetAttachedWebpageUrl,
+  onClearAttachedExternal,
 }: AssistantViewProps) {
   const [inputText, setInputText] = useState("");
   const [showAllMessages, setShowAllMessages] = useState(false);
+  const [showUrlBar, setShowUrlBar] = useState(false);
+  const [urlDraft, setUrlDraft] = useState("");
   const endRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const docInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "auto" });
@@ -437,8 +470,14 @@ export function AssistantView({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!inputText.trim() || status === "thinking") return;
-    const text = inputText.trim();
+    if (status === "thinking") return;
+    const hasAttached = Boolean(attachedDocument || attachedWebpageUrl);
+    if (!inputText.trim() && !hasAttached) return;
+    const text =
+      inputText.trim() ||
+      (settings.language === "hi"
+        ? "इसे पढ़कर मुख्य बातें सरल भाषा में बताओ।"
+        : "Read this and summarize the key points clearly.");
     setInputText("");
     await onSendMessage(text);
   };
@@ -469,6 +508,7 @@ export function AssistantView({
   const unlimitedTalkEnabled =
     settings.unlimitedTalk ?? settings.continuousListen ?? true;
   const alwaysOnMicEnabled = settings.alwaysOnMic ?? true;
+  const voiceLockActive = Boolean(settings.voiceLockEnabled && settings.voiceProfile);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -484,8 +524,25 @@ export function AssistantView({
           isLowPowerActive={isLowPowerActive}
           batteryLevel={batteryLevel}
           isCharging={isCharging}
+          voiceLockActive={voiceLockActive}
+          voiceNotice={voiceNotice}
           onTogglePower={onTogglePower}
         />
+
+        {!settings.voiceProfile && onOpenVoiceLockSetup && (
+          <div className="px-4 py-2.5 rounded-2xl bg-[var(--hud-surface)] border border-white/8 flex items-center justify-between gap-3">
+            <p className="text-xs text-slate-300">
+              Want P.I to recognize <strong className="text-white font-medium">only your voice</strong> quickly?
+            </p>
+            <button
+              type="button"
+              onClick={onOpenVoiceLockSetup}
+              className="min-h-[32px] px-3 py-1 rounded-lg bg-[var(--hud-accent)] hover:bg-[var(--hud-accent-hover)] text-white text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Enroll Voice
+            </button>
+          </div>
+        )}
 
         <div className="p-4 sm:p-5 rounded-2xl bg-[var(--hud-surface)] border border-white/8 space-y-3 transition-colors duration-500">
           <div className="flex items-center justify-between gap-3">
@@ -548,8 +605,95 @@ export function AssistantView({
                   e.target.value = "";
                 }}
               />
+              {onSelectDocumentFile && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => docInputRef.current?.click()}
+                    aria-label="Attach text document"
+                    className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[var(--hud-bg)] hover:bg-[var(--hud-surface-alt)] border border-white/10 text-xs text-slate-200 inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-emerald-300" />
+                    <span>Doc</span>
+                  </button>
+                  <input
+                    ref={docInputRef}
+                    type="file"
+                    accept=".txt,.md,.csv,.json,.html,.htm,.xml,.log,text/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) onSelectDocumentFile(file);
+                      e.target.value = "";
+                    }}
+                  />
+                </>
+              )}
+              {onSetAttachedWebpageUrl && (
+                <button
+                  type="button"
+                  onClick={() => setShowUrlBar((prev) => !prev)}
+                  aria-label="Attach webpage URL"
+                  className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                    showUrlBar || attachedWebpageUrl
+                      ? "bg-[var(--hud-accent)] border-[var(--hud-border-accent)] text-white"
+                      : "bg-[var(--hud-bg)] hover:bg-[var(--hud-surface-alt)] border-white/10 text-slate-200"
+                  }`}
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>Web</span>
+                </button>
+              )}
             </div>
           </div>
+
+          {showUrlBar && onSetAttachedWebpageUrl && (
+            <div className="flex items-center gap-2 pt-1">
+              <input
+                type="url"
+                value={urlDraft}
+                onChange={(e) => setUrlDraft(e.target.value)}
+                placeholder="https://example.com (webpage treated as data only)"
+                className="flex-1 min-h-[36px] px-3 py-1 rounded-xl bg-[var(--hud-bg)] border border-white/10 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[var(--hud-accent-text)]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const trimmed = urlDraft.trim();
+                  if (!trimmed) return;
+                  onClearAttachedExternal?.();
+                  onSetAttachedWebpageUrl(trimmed);
+                  setShowUrlBar(false);
+                }}
+                className="min-h-[36px] px-3 py-1 rounded-xl bg-[var(--hud-accent)] hover:bg-[var(--hud-accent-hover)] text-white text-xs font-medium cursor-pointer shrink-0"
+              >
+                Attach
+              </button>
+            </div>
+          )}
+
+          {(attachedDocument || attachedWebpageUrl) && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-400/30 text-xs text-emerald-200">
+              <div className="flex items-center gap-2 min-w-0">
+                <Shield className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
+                <span className="truncate">
+                  {attachedDocument
+                    ? `Doc (Data-Only): ${attachedDocument.name}`
+                    : `Webpage (Data-Only): ${attachedWebpageUrl}`}
+                </span>
+              </div>
+              {onClearAttachedExternal && (
+                <button
+                  type="button"
+                  onClick={onClearAttachedExternal}
+                  aria-label="Remove attached webpage or document"
+                  className="p-1 rounded hover:bg-white/10 text-emerald-100 cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
 
           {screenMode === "live" && (
             <div className="relative rounded-xl overflow-hidden bg-[var(--hud-bg)] border border-[var(--hud-border-accent)] aspect-video">
@@ -742,6 +886,72 @@ export function AssistantView({
           </div>
         </div>
 
+        <div
+          aria-label="Quick Actions"
+          className="px-3 sm:px-4 py-2 border-t border-white/8 bg-[var(--hud-surface-alt)]/45 flex items-center gap-2 overflow-x-auto"
+        >
+          <span className="text-[11px] font-medium uppercase tracking-wider text-slate-400 whitespace-nowrap shrink-0 mr-1">
+            Quick Actions
+          </span>
+          {(
+            [
+              {
+                id: "qa-reminder",
+                label: "Set a reminder",
+                icon: BellPlus,
+                onClick: () =>
+                  void onSendMessage(
+                    settings.language === "hi"
+                      ? "P, मेरे लिए एक रिमाइंडर सेट करो।"
+                      : "P, set a reminder for me."
+                  ),
+              },
+              {
+                id: "qa-schedule",
+                label: "Check schedule",
+                icon: CalendarClock,
+                onClick: () =>
+                  void onSendMessage(
+                    settings.language === "hi"
+                      ? "P, आज और कल का मेरा शेड्यूल और मीटिंग्स चेक करके बताओ।"
+                      : "P, check my schedule and upcoming meetings."
+                  ),
+              },
+              {
+                id: "qa-summarize",
+                label: "Summarize my day",
+                icon: Sparkles,
+                onClick: () =>
+                  void onSendMessage(
+                    settings.language === "hi"
+                      ? "P, आज की पूरी बातचीत और मेरे दिन की एक छोटी समरी बताओ।"
+                      : "P, summarize my day and recent tasks so far."
+                  ),
+              },
+              {
+                id: "qa-qr",
+                label: "Scan QR",
+                icon: QrCode,
+                onClick: () => onOpenQrScanner(),
+              },
+            ] as const
+          ).map((qa) => {
+            const QIcon = qa.icon;
+            return (
+              <button
+                key={qa.id}
+                type="button"
+                disabled={status === "thinking"}
+                onClick={qa.onClick}
+                className="min-h-[34px] px-3 py-1 rounded-lg bg-[var(--hud-bg)] hover:bg-[var(--hud-accent)]/20 border border-white/10 hover:border-[var(--hud-border-accent)] text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                <QIcon className="w-3.5 h-3.5 text-[var(--hud-accent-text)] shrink-0" />
+                <span>{qa.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
         <form
           onSubmit={handleSubmit}
           className="p-3 sm:p-4 border-t border-white/8 bg-[var(--hud-input)] flex items-center gap-2 transition-colors duration-500"
@@ -775,9 +985,11 @@ export function AssistantView({
               status === "paused"
                 ? "Paused · Say 'resume' or type to continue..."
                 : isListening
-                ? "Listening to Goutam (say 'shush' or 'quiet' to pause)..."
+                ? voiceLockActive
+                  ? "Listening ONLY for Goutam's voice (say 'shush' to pause)..."
+                  : "Listening to Goutam (say 'shush' or 'quiet' to pause)..."
                 : isRecordingFallback
-                ? "Recording voice... tap mic to send"
+                ? "Recording voice... auto-sends on silence or tap mic"
                 : "Ask P anything, Goutam..."
             }
             className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-[var(--hud-surface-alt)] border border-white/10 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[var(--hud-accent-text)]"
@@ -785,7 +997,10 @@ export function AssistantView({
 
           <button
             type="submit"
-            disabled={!inputText.trim() || status === "thinking"}
+            disabled={
+              status === "thinking" ||
+              (!inputText.trim() && !attachedDocument && !attachedWebpageUrl)
+            }
             aria-label="Send message"
             className="min-w-[44px] min-h-[44px] px-4 rounded-xl bg-[var(--hud-accent)] hover:bg-[var(--hud-accent-hover)] disabled:opacity-40 text-white flex items-center justify-center transition-colors shrink-0 cursor-pointer"
           >

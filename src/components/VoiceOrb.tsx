@@ -12,6 +12,8 @@ interface VoiceOrbProps {
   isLowPowerActive: boolean;
   batteryLevel: number | null;
   isCharging: boolean;
+  voiceLockActive?: boolean;
+  voiceNotice?: { kind: "verified" | "rejected"; text: string } | null;
   onTogglePower: () => void;
 }
 
@@ -26,6 +28,8 @@ export function VoiceOrb({
   isLowPowerActive,
   batteryLevel,
   isCharging,
+  voiceLockActive = false,
+  voiceNotice = null,
   onTogglePower,
 }: VoiceOrbProps) {
   const isPaused = status === "paused";
@@ -36,13 +40,18 @@ export function VoiceOrb({
     }
     if (!isOn || status === "off") {
       return alwaysOnMic && isListening
-        ? "Always-On Mic Listening · Call me P anytime"
+        ? voiceLockActive
+          ? "Voice Lock Ready · Listening only for Goutam"
+          : "Always-On Mic Listening · Call me P anytime"
         : "Standby · Tap button to turn P.I on";
     }
     if (status === "waking") return "Waking up · P is saying hi to Goutam";
     if (status === "speaking") return `Speaking · ${voiceName} male voice (say "shush" or "quiet" to stop)`;
     if (status === "thinking") return "Thinking · P is working on it";
     if (isListening || status === "listening") {
+      if (voiceLockActive) {
+        return "Fast Voice Lock · Listening for Goutam only";
+      }
       return alwaysOnMic
         ? "Always-On Mic · Listening hands-free"
         : unlimitedTalk
@@ -119,10 +128,28 @@ export function VoiceOrb({
         {statusLabel}
       </p>
 
+      {voiceNotice && (
+        <p
+          className={`mt-2 px-3 py-1 rounded-lg text-[11px] font-medium border ${
+            voiceNotice.kind === "verified"
+              ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-200"
+              : "bg-amber-500/15 border-amber-400/35 text-amber-200"
+          }`}
+        >
+          {voiceNotice.text}
+        </p>
+      )}
+
       <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs text-slate-400">
         <span>Male voice: {voiceName}</span>
         <span aria-hidden="true">·</span>
         <span>{wakeLockActive ? "Background lock active" : "Background ready"}</span>
+        {voiceLockActive && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="text-sky-300">Voice Lock (Goutam only)</span>
+          </>
+        )}
         {isPaused && (
           <>
             <span aria-hidden="true">·</span>

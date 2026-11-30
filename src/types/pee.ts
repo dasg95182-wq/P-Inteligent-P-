@@ -55,6 +55,17 @@ export type HudPalettePhase = "morning" | "day" | "sunset" | "night" | "fixed";
 
 export type LowPowerMode = "auto" | "on" | "off";
 
+export type VoiceLockStrictness = "fast" | "balanced" | "strict";
+
+export interface VoiceProfile {
+  pitchHz: number;
+  centroidHz: number;
+  zcr: number;
+  spectralBands: number[];
+  sampleCount: number;
+  enrolledAt: string;
+}
+
 export interface IncomingNotificationMeta {
   sender: string;
   appName: string;
@@ -82,6 +93,12 @@ export interface SuggestedAction {
   appName?: string;
 }
 
+export interface ExternalSourceMeta {
+  kind: "webpage" | "document";
+  label: string;
+  guardActive: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "pee";
@@ -90,6 +107,7 @@ export interface ChatMessage {
   emotion?: VoiceEmotion;
   sentiment?: UserSentiment;
   hasScreenView?: boolean;
+  externalSource?: ExternalSourceMeta;
   incomingNotification?: IncomingNotificationMeta;
   actions?: PhoneAction[];
   memorySaved?: string[];
@@ -113,6 +131,9 @@ export interface PeeSettings {
   announceIncomingMsgs: boolean;
   autoReplyEnabled?: boolean;
   timezone?: string;
+  voiceLockEnabled?: boolean;
+  voiceLockStrictness?: VoiceLockStrictness;
+  voiceProfile?: VoiceProfile | null;
 }
 
 export interface PeeStateResponse {
