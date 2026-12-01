@@ -3,6 +3,8 @@ export interface SilentMicUtterance {
   sampleRate: number;
   wavBlob: Blob;
   durationMs: number;
+  rms: number;
+  noiseFloorRms: number;
 }
 
 export interface SilentMicController {
@@ -12,9 +14,47 @@ export interface SilentMicController {
 
 export interface SilentMicOptions {
   shouldPauseCapture?: () => boolean;
+  isAiSpeaking?: () => boolean;
+  isWakeMode?: () => boolean;
+  onBargeIn?: () => void | Promise<void>;
   onUtterance: (utterance: SilentMicUtterance) => void | Promise<void>;
+  onAudioLevel?: (level: number, bands: [number, number, number, number]) => void;
   onPermissionDenied?: () => void;
   onError?: (err: Error) => void;
+}
+
+export function hasHumanSpeech(pcm: Float32Array, sampleRate: number): boolean {
+  if (!pcm || pcm.length < Math.floor((sampleRate || 16000) * 0.055)) {
+    return false;
+  }
+  const frameLen = Math.max(128, Math.floor((sampleRate || 16000) * 0.02));
+  let voicedFrames = 0;
+  let strongFrames = 0;
+
+  for (let start = 0; start + frameLen <= pcm.length; start += frameLen) {
+    let sumSq = 0;
+    let peak = 0;
+    let zc = 0;
+    let prev = pcm[start];
+    for (let i = start; i < start + frameLen; i++) {
+      const s = pcm[i];
+      sumSq += s * s;
+      const abs = s < 0 ? -s : s;
+      if (abs > peak) peak = abs;
+      if ((s >= 0 && prev < 0) || (s < 0 && prev >= 0)) {
+        zc += 1;
+      }
+      prev = s;
+    }
+    const rms = Math.sqrt(sumSq / frameLen);
+    const zcr = zc / frameLen;
+    if (rms >= 0.008 && peak >= 0.02 && zcr >= 0.006 && zcr <= 0.42) {
+      voicedFrames += 1;
+      if (rms >= 0.02) strongFrames += 1;
+    }
+  }
+
+  return voicedFrames >= 2 || (voicedFrames >= 1 && strongFrames >= 1);
 }
 
 export function isSilentMicSupported(): boolean {
@@ -40,11 +80,69 @@ export function uint8ArrayToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+function normalizeAndTrimSpeech(
+  blocks: Float32Array[],
+  sustainThreshold: number
+): Float32Array {
+  if (blocks.length === 0) return new Float32Array(0);
+
+  let firstActive = -1;
+  let lastActive = -1;
+  let maxPeak = 0;
+
+  for (let b = 0; b < blocks.length; b++) {
+    const blk = blocks[b];
+    let sumSq = 0;
+    let pk = 0;
+    for (let i = 0; i < blk.length; i++) {
+      const s = blk[i];
+      sumSq += s * s;
+      const abs = s < 0 ? -s : s;
+      if (abs > pk) pk = abs;
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, blk.length));
+    if (pk > maxPeak) maxPeak = pk;
+    if (rms >= sustainThreshold * 0.78 || pk >= 0.024) {
+      if (firstActive === -1) firstActive = b;
+      lastActive = b;
+    }
+  }
+
+  // Keep ~75ms padding on both sides so plosives like "P" are never clipped
+  const padBlocks = 4;
+  const startIdx = firstActive >= 0 ? Math.max(0, firstActive - padBlocks) : 0;
+  const endIdx =
+    lastActive >= 0 ? Math.min(blocks.length - 1, lastActive + padBlocks) : blocks.length - 1;
+
+  let totalSamples = 0;
+  for (let b = startIdx; b <= endIdx; b++) {
+    totalSamples += blocks[b].length;
+  }
+
+  const merged = new Float32Array(totalSamples);
+  let offset = 0;
+  for (let b = startIdx; b <= endIdx; b++) {
+    merged.set(blocks[b], offset);
+    offset += blocks[b].length;
+  }
+
+  // Gently normalize quiet foreground voices so Gemini hears soft "P" clearly even on slow/quiet mics
+  if (maxPeak > 0.015 && maxPeak < 0.45) {
+    const gain = Math.min(5.5, 0.58 / maxPeak);
+    for (let i = 0; i < merged.length; i++) {
+      const v = merged[i] * gain;
+      merged[i] = v > 1 ? 1 : v < -1 ? -1 : v;
+    }
+  }
+
+  return merged;
+}
+
 export function encodeMonoWav16k(
   samples: Float32Array,
-  inputSampleRate: number
+  inputSampleRate: number,
+  targetRate = 12000
 ): Blob {
-  const targetRate = 16000;
   let resampled: Float32Array;
 
   if (inputSampleRate === targetRate || inputSampleRate <= 0) {
@@ -77,13 +175,13 @@ export function encodeMonoWav16k(
   view.setUint32(4, 36 + numSamples * 2, true);
   writeAscii(8, "WAVE");
   writeAscii(12, "fmt ");
-  view.setUint32(16, 16, true); // PCM fmt chunk size
-  view.setUint16(20, 1, true); // PCM format
-  view.setUint16(22, 1, true); // Mono
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, targetRate, true);
-  view.setUint32(28, targetRate * 2, true); // Byte rate
-  view.setUint16(32, 2, true); // Block align
-  view.setUint16(34, 16, true); // Bits per sample
+  view.setUint32(28, targetRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
   writeAscii(36, "data");
   view.setUint32(40, numSamples * 2, true);
 
@@ -116,11 +214,12 @@ export async function startSilentMicListener(
 
   let stream: MediaStream;
   try {
+    // Keep noiseSuppression & echoCancellation active without distorting ambient gain
     stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: true,
+        autoGainControl: false,
       },
     });
   } catch (err) {
@@ -154,6 +253,21 @@ export async function startSilentMicListener(
   }
 
   const source = ctx.createMediaStreamSource(stream);
+  const highPass = ctx.createBiquadFilter();
+  highPass.type = "highpass";
+  highPass.frequency.value = 95;
+  highPass.Q.value = 0.7;
+
+  const lowPass = ctx.createBiquadFilter();
+  lowPass.type = "lowpass";
+  lowPass.frequency.value = 4000;
+  lowPass.Q.value = 0.7;
+
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 64;
+  analyser.smoothingTimeConstant = 0.65;
+  const freqBins = new Uint8Array(analyser.frequencyBinCount);
+
   // Zero-gain sink guarantees completely silent capture (no playback/chime)
   const muteGain = ctx.createGain();
   muteGain.gain.value = 0;
@@ -164,9 +278,9 @@ export async function startSilentMicListener(
     return null;
   }
 
-  const processor = ctx.createScriptProcessor(2048, 1, 1);
+  const processor = ctx.createScriptProcessor(1024, 1, 1);
   const sampleRate = ctx.sampleRate || 48000;
-  const maxPreRollBlocks = Math.max(4, Math.ceil((0.55 * sampleRate) / 2048));
+  const maxPreRollBlocks = Math.max(5, Math.ceil((0.3 * sampleRate) / 1024));
 
   let stopped = false;
   let noiseFloorRms = 0.008;
@@ -174,48 +288,64 @@ export async function startSilentMicListener(
   let onsetCount = 0;
   let silenceMs = 0;
   let voicedMs = 0;
+  let voicedRmsSum = 0;
+  let voicedBlockCount = 0;
   let preRollBlocks: Float32Array[] = [];
   let utteranceBlocks: Float32Array[] = [];
   let utteranceSamples = 0;
   let peakAmplitude = 0;
+  let bargeInBlocks = 0;
+  let bargeInSlices: Float32Array[] = [];
+  let bargeCooldownUntil = 0;
 
   const resetVadState = () => {
     inSpeech = false;
     onsetCount = 0;
     silenceMs = 0;
     voicedMs = 0;
+    voicedRmsSum = 0;
+    voicedBlockCount = 0;
     preRollBlocks = [];
     utteranceBlocks = [];
     utteranceSamples = 0;
     peakAmplitude = 0;
+    bargeInBlocks = 0;
+    bargeInSlices = [];
   };
 
-  const commitUtterance = () => {
+  const commitUtterance = (sustainThreshold: number) => {
     const blocks = utteranceBlocks;
     const totalSamples = utteranceSamples;
     const capturedVoicedMs = voicedMs;
     const capturedPeak = peakAmplitude;
+    const avgVoicedRms =
+      voicedBlockCount > 0 ? voicedRmsSum / voicedBlockCount : 0;
     resetVadState();
 
-    if (totalSamples <= 0 || capturedVoicedMs < 180 || capturedPeak < 0.025) {
+    // Reject ultra-brief clicks while reliably capturing crisp single-word "P" / "mute"
+    if (
+      totalSamples <= 0 ||
+      capturedVoicedMs < 65 ||
+      capturedPeak < 0.02 ||
+      avgVoicedRms < 0.008
+    ) {
       return;
     }
 
-    const merged = new Float32Array(totalSamples);
-    let offset = 0;
-    for (let i = 0; i < blocks.length; i++) {
-      merged.set(blocks[i], offset);
-      offset += blocks[i].length;
-    }
+    const trimmedNormalized = normalizeAndTrimSpeech(blocks, sustainThreshold);
+    if (trimmedNormalized.length <= 0) return;
 
-    const durationMs = (totalSamples / sampleRate) * 1000;
-    const wavBlob = encodeMonoWav16k(merged, sampleRate);
+    const durationMs = (trimmedNormalized.length / sampleRate) * 1000;
+    // 12kHz mono WAV cuts network upload size by 25% while keeping full 100Hz-4kHz speech fidelity
+    const wavBlob = encodeMonoWav16k(trimmedNormalized, sampleRate, 12000);
     void Promise.resolve(
       options.onUtterance({
-        pcm: merged,
+        pcm: trimmedNormalized,
         sampleRate,
         wavBlob,
         durationMs,
+        rms: avgVoicedRms,
+        noiseFloorRms,
       })
     ).catch(() => {
       // Errors handled by caller
@@ -224,12 +354,6 @@ export async function startSilentMicListener(
 
   processor.onaudioprocess = (ev) => {
     if (stopped) return;
-    if (options.shouldPauseCapture?.()) {
-      if (inSpeech || preRollBlocks.length > 0 || onsetCount > 0) {
-        resetVadState();
-      }
-      return;
-    }
 
     const input = ev.inputBuffer.getChannelData(0);
     const block = new Float32Array(input);
@@ -245,24 +369,124 @@ export async function startSilentMicListener(
     }
     const rms = Math.sqrt(sumSq / Math.max(1, block.length));
 
+    if (options.onAudioLevel) {
+      analyser.getByteFrequencyData(freqBins);
+      const binGroup = Math.max(1, Math.floor(freqBins.length / 4));
+      const bandAvg = (groupIdx: number) => {
+        const start = groupIdx * binGroup;
+        const end = Math.min(freqBins.length, start + binGroup);
+        let total = 0;
+        for (let i = start; i < end; i++) total += freqBins[i];
+        return Math.min(1, total / Math.max(1, (end - start) * 200));
+      };
+      const normalizedLevel = Math.min(1, Math.max(0, (rms - 0.004) / 0.11));
+      options.onAudioLevel(normalizedLevel, [
+        bandAvg(0),
+        bandAvg(1),
+        bandAvg(2),
+        bandAvg(3),
+      ]);
+    }
+
+    if (options.shouldPauseCapture?.()) {
+      if (inSpeech || preRollBlocks.length > 0 || onsetCount > 0 || bargeInBlocks > 0) {
+        resetVadState();
+      }
+      return;
+    }
+
+    // While AI is speaking, detect sustained foreground human speech -> stop AI silently & keep recording user's full sentence
+    if (options.isAiSpeaking?.()) {
+      if (inSpeech || preRollBlocks.length > 0 || onsetCount > 0) {
+        inSpeech = false;
+        onsetCount = 0;
+        silenceMs = 0;
+        voicedMs = 0;
+        preRollBlocks = [];
+        utteranceBlocks = [];
+        utteranceSamples = 0;
+      }
+      if (Date.now() < bargeCooldownUntil) {
+        bargeInBlocks = 0;
+        bargeInSlices = [];
+        return;
+      }
+      const bargeRmsThreshold = Math.max(0.058, noiseFloorRms * 3.8);
+      if (rms >= bargeRmsThreshold && blockPeak >= 0.085) {
+        bargeInBlocks += 1;
+        bargeInSlices.push(block);
+        if (bargeInBlocks >= 7) {
+          const totalLen = bargeInSlices.reduce((acc, b) => acc + b.length, 0);
+          const mergedBarge = new Float32Array(totalLen);
+          let off = 0;
+          let sumRms = 0;
+          let maxPk = 0;
+          for (let i = 0; i < bargeInSlices.length; i++) {
+            const sl = bargeInSlices[i];
+            mergedBarge.set(sl, off);
+            off += sl.length;
+            let sq = 0;
+            for (let j = 0; j < sl.length; j++) {
+              const v = sl[j];
+              sq += v * v;
+              const av = v < 0 ? -v : v;
+              if (av > maxPk) maxPk = av;
+            }
+            sumRms += Math.sqrt(sq / Math.max(1, sl.length));
+          }
+          if (hasHumanSpeech(mergedBarge, sampleRate)) {
+            const capturedSlices = [...bargeInSlices];
+            const capturedCount = capturedSlices.length;
+            resetVadState();
+            bargeCooldownUntil = Date.now() + 900;
+            void Promise.resolve(options.onBargeIn?.()).catch(() => {
+              // Errors handled by caller
+            });
+            // Keep recording the rest of the user's sentence seamlessly
+            inSpeech = true;
+            silenceMs = 0;
+            voicedMs = capturedCount * blockMs;
+            voicedRmsSum = sumRms;
+            voicedBlockCount = capturedCount;
+            peakAmplitude = maxPk;
+            utteranceBlocks = capturedSlices;
+            utteranceSamples = totalLen;
+          } else {
+            bargeInBlocks = 0;
+            bargeInSlices = [];
+          }
+        }
+      } else {
+        bargeInBlocks = 0;
+        bargeInSlices = [];
+      }
+      return;
+    }
+
+    bargeInBlocks = 0;
+    bargeInSlices = [];
+
     if (!inSpeech) {
       noiseFloorRms = Math.min(
         0.032,
-        Math.max(0.003, noiseFloorRms * 0.94 + rms * 0.06)
+        Math.max(0.004, noiseFloorRms * 0.94 + rms * 0.06)
       );
     }
 
-    const onsetThreshold = Math.max(0.018, noiseFloorRms * 2.5);
-    const sustainThreshold = Math.max(0.012, noiseFloorRms * 1.75);
+    const onsetThreshold = Math.max(0.013, noiseFloorRms * 2.0);
+    const sustainThreshold = Math.max(0.009, noiseFloorRms * 1.45);
 
     if (!inSpeech) {
       preRollBlocks.push(block);
       if (preRollBlocks.length > maxPreRollBlocks) {
         preRollBlocks.shift();
       }
-      if (rms >= onsetThreshold) {
+      if (rms >= onsetThreshold && blockPeak >= 0.022) {
         onsetCount += 1;
+        voicedRmsSum += rms;
+        voicedBlockCount += 1;
         if (blockPeak > peakAmplitude) peakAmplitude = blockPeak;
+        // Fast onset: 2 blocks (~42ms) triggers cleanly so single-syllable "P" is never missed
         if (onsetCount >= 2) {
           inSpeech = true;
           silenceMs = 0;
@@ -273,6 +497,8 @@ export async function startSilentMicListener(
         }
       } else {
         onsetCount = 0;
+        voicedRmsSum = 0;
+        voicedBlockCount = 0;
         peakAmplitude = 0;
       }
       return;
@@ -285,17 +511,25 @@ export async function startSilentMicListener(
     if (rms >= sustainThreshold) {
       silenceMs = 0;
       voicedMs += blockMs;
+      voicedRmsSum += rms;
+      voicedBlockCount += 1;
     } else {
       silenceMs += blockMs;
     }
 
     const utteranceMs = (utteranceSamples / sampleRate) * 1000;
-    if ((silenceMs >= 620 && utteranceMs >= 420) || utteranceMs >= 9500) {
-      commitUtterance();
+    const isWake = Boolean(options.isWakeMode?.());
+    const requiredSilenceMs = isWake ? 380 : 460;
+    const minUtteranceMs = isWake ? 260 : 300;
+    if ((silenceMs >= requiredSilenceMs && utteranceMs >= minUtteranceMs) || utteranceMs >= 12000) {
+      commitUtterance(sustainThreshold);
     }
   };
 
-  source.connect(processor);
+  source.connect(highPass);
+  highPass.connect(lowPass);
+  lowPass.connect(analyser);
+  lowPass.connect(processor);
   processor.connect(muteGain);
   muteGain.connect(ctx.destination);
 
@@ -315,8 +549,12 @@ export async function startSilentMicListener(
       window.removeEventListener("pointerdown", resumeIfSuspended);
       window.removeEventListener("keydown", resumeIfSuspended);
       processor.onaudioprocess = null;
+      options.onAudioLevel?.(0, [0, 0, 0, 0]);
       try {
         source.disconnect();
+        highPass.disconnect();
+        lowPass.disconnect();
+        analyser.disconnect();
         processor.disconnect();
         muteGain.disconnect();
       } catch {

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Brain, Mic, ShieldCheck, SlidersHorizontal, Smartphone } from "lucide-react";
+import { Brain, Mic, ShieldCheck, SlidersHorizontal, Smartphone, Trophy } from "lucide-react";
 import { AssistantView } from "./components/AssistantView";
+import { CricketRulesHub } from "./components/CricketRulesHub";
+import { EdgeRgbVisualizer, type EdgeVisualizerState } from "./components/EdgeRgbVisualizer";
 import { MemoryVault } from "./components/MemoryVault";
 import { PhoneAppsHub } from "./components/PhoneAppsHub";
 import { SettingsView } from "./components/SettingsView";
@@ -8,11 +10,7 @@ import { AndroidSetupGuide } from "./components/AndroidSetupGuide";
 import { QrScannerModal } from "./components/QrScannerModal";
 import { HUD_PALETTE_META, resolveHudPalettePhase } from "./utils/hudTheme";
 import {
-  compareVoiceprints,
-  extractVoiceFingerprintFromBlob,
-  extractVoiceFingerprintFromPcm,
-} from "./utils/voicePrint";
-import {
+  hasHumanSpeech,
   isSilentMicSupported,
   startSilentMicListener,
   uint8ArrayToBase64,
@@ -22,6 +20,7 @@ import {
 import type {
   AppTab,
   ChatMessage,
+  CustomCricketRule,
   HudPalettePhase,
   MemoryItem,
   PeeSettings,
@@ -36,21 +35,47 @@ interface BatteryManagerLike extends EventTarget {
   charging: boolean;
 }
 
+interface NetworkInformationLike extends EventTarget {
+  effectiveType?: "slow-2g" | "2g" | "3g" | "4g";
+  downlink?: number;
+  saveData?: boolean;
+}
+
 declare global {
   interface Navigator {
     getBattery?: () => Promise<BatteryManagerLike>;
+    connection?: NetworkInformationLike;
   }
 }
 
-const SHUSH_KEYWORD_RE =
-  /\b(shush+|shh+|hush+|quiet|be quiet|shut up|silence|stop talking|stop speaking|pause)\b|चुप(?:\s+हो(?:\s+जाओ?)?)?|शांत(?:\s+हो)?|बोलना\s+बंद/i;
-const RESUME_KEYWORD_RE =
-  /\b(resume|unpause|continue|wake up|start talking|unmute|talk again)\b|फिर\s+से\s+बोल|बोलो\s+पी|सुनो\s+पी/i;
+const STATE_CACHE_KEY = "pi_cached_state_v1";
+
+function detectSlowNetwork(): boolean {
+  if (typeof navigator === "undefined" || !navigator.connection) return false;
+  const conn = navigator.connection;
+  if (conn.saveData) return true;
+  if (conn.effectiveType === "slow-2g" || conn.effectiveType === "2g") return true;
+  if (conn.effectiveType === "3g" && typeof conn.downlink === "number" && conn.downlink < 1.2) {
+    return true;
+  }
+  return typeof conn.downlink === "number" && conn.downlink > 0 && conn.downlink < 0.9;
+}
+
+const MUTE_KEYWORD_RE =
+  /\b(mute|shush+|shh+|hush+|quiet|be quiet|shut up|silence|stop talking|stop speaking|pause)\b|म्यूट|चुप(?:\s+हो(?:\s+जाओ?)?)?|शांत(?:\s+हो)?|बोलना\s+बंद|ମ୍ୟୁଟ୍|ଚୁପ୍(?:\s+ହୁଅ)?|ଶାନ୍ତ\s+ହୁଅ|କଥା\s+ବନ୍ଦ/i;
+
+const VOICE_CUES = {
+  bol: "बोल",
+  thikHai: "ठीक है",
+  repeat: "क्या बोल रहा था फिर से बोल",
+} as const;
+type CueKey = keyof typeof VOICE_CUES;
 
 const NAV_ITEMS: { id: AppTab; label: string; shortLabel?: string; icon: typeof Mic }[] = [
   { id: "assistant", label: "Assistant", icon: Mic },
   { id: "memory", label: "Memory", icon: Brain },
   { id: "apps", label: "Phone Apps", shortLabel: "Apps", icon: Smartphone },
+  { id: "cricket", label: "Cricket Rules", shortLabel: "Cricket", icon: Trophy },
   { id: "settings", label: "Settings", icon: SlidersHorizontal },
   { id: "android", label: "Android Setup", shortLabel: "Android", icon: ShieldCheck },
 ];
@@ -60,6 +85,7 @@ export default function App() {
   const [isOn, setIsOn] = useState(false);
   const [status, setStatus] = useState<PeeStatus>("off");
   const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [customCricketRules, setCustomCricketRules] = useState<CustomCricketRule[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [streamingMessage, setStreamingMessage] = useState<ChatMessage | null>(null);
   const [actionLogs, setActionLogs] = useState<PhoneAction[]>([]);
@@ -86,13 +112,11 @@ export default function App() {
   const [elevenLabsAvailable, setElevenLabsAvailable] = useState(false);
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [isListening, setIsListening] = useState(false);
-  const [isRecordingFallback, setIsRecordingFallback] = useState(false);
+  const [isMicOpen, setIsMicOpen] = useState(false);
+  const [isSlowNetwork, setIsSlowNetwork] = useState<boolean>(() => detectSlowNetwork());
+  const [heardHint, setHeardHint] = useState<string | null>(null);
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [voiceNotice, setVoiceNotice] = useState<{
-    kind: "verified" | "rejected";
-    text: string;
-  } | null>(null);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const [screenMode, setScreenMode] = useState<"off" | "live" | "hud">("off");
   const [uploadedScreen, setUploadedScreen] = useState<{
@@ -117,6 +141,8 @@ export default function App() {
   const alwaysOnMicEnabled = settings.alwaysOnMic ?? true;
 
   const isOnRef = useRef(false);
+  const micOpenRef = useRef(false);
+  const isSlowNetworkRef = useRef(isSlowNetwork);
   const statusRef = useRef<PeeStatus>("off");
   const isPausedRef = useRef(false);
   const alwaysOnMicRef = useRef(true);
@@ -124,28 +150,43 @@ export default function App() {
   const manualMicPausedRef = useRef(false);
   const micBlockedRef = useRef(false);
   const micRestartTimerRef = useRef<number | null>(null);
-  const lastInterruptAtRef = useRef(0);
   const lowBatteryNotifiedRef = useRef(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const silentMicRef = useRef<SilentMicController | null>(null);
   const silentMicSeqRef = useRef(0);
   const utteranceInFlightRef = useRef(false);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
+  const isCuePlayingRef = useRef(false);
+  const cueGuardUntilRef = useRef(0);
+  const cueAudioCacheRef = useRef<
+    Partial<Record<CueKey, { audioBase64: string; mimeType: string }>>
+  >({});
+  const cuesPreloadedRef = useRef(false);
   const screenVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
   const deltaRafRef = useRef<number | null>(null);
   const pendingDeltaRef = useRef<{ id: string; text: string } | null>(null);
-  const voiceLockEnabledRef = useRef(false);
-  const voiceLockStrictnessRef = useRef<PeeSettings["voiceLockStrictness"]>("balanced");
-  const voiceProfileRef = useRef<PeeSettings["voiceProfile"]>(null);
-  const voiceNoticeTimerRef = useRef<number | null>(null);
-  const fallbackVadTimerRef = useRef<number | null>(null);
+  const postSpeechCooldownUntilRef = useRef<number>(0);
+  const speechKeepAliveTimerRef = useRef<number | null>(null);
+  const heardHintTimerRef = useRef<number | null>(null);
+  const visualizerEnergyRef = useRef<EdgeVisualizerState>({
+    level: 0,
+    bands: [0, 0, 0, 0],
+    source: "idle",
+  });
+
+  const updateStatus = useCallback((next: PeeStatus) => {
+    statusRef.current = next;
+    setStatus(next);
+  }, []);
 
   useEffect(() => {
     isOnRef.current = isOn;
   }, [isOn]);
+
+  useEffect(() => {
+    micOpenRef.current = isMicOpen;
+  }, [isMicOpen]);
 
   useEffect(() => {
     statusRef.current = status;
@@ -158,26 +199,6 @@ export default function App() {
   useEffect(() => {
     unlimitedTalkRef.current = unlimitedTalkEnabled;
   }, [unlimitedTalkEnabled]);
-
-  useEffect(() => {
-    voiceLockEnabledRef.current = Boolean(settings.voiceLockEnabled);
-    voiceLockStrictnessRef.current = settings.voiceLockStrictness || "balanced";
-    voiceProfileRef.current = settings.voiceProfile || null;
-  }, [settings.voiceLockEnabled, settings.voiceLockStrictness, settings.voiceProfile]);
-
-  const showVoiceNotice = useCallback(
-    (kind: "verified" | "rejected", text: string) => {
-      setVoiceNotice({ kind, text });
-      if (voiceNoticeTimerRef.current !== null) {
-        window.clearTimeout(voiceNoticeTimerRef.current);
-      }
-      voiceNoticeTimerRef.current = window.setTimeout(() => {
-        voiceNoticeTimerRef.current = null;
-        setVoiceNotice(null);
-      }, 3600);
-    },
-    []
-  );
 
   useEffect(() => {
     const updatePhase = () => {
@@ -195,16 +216,71 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [isLowPowerActive, settings.hudPaletteMode, settings.timezone]);
 
-  // Initial state load
   useEffect(() => {
+    isSlowNetworkRef.current = isSlowNetwork;
+  }, [isSlowNetwork]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !navigator.connection) return;
+    const conn = navigator.connection;
+    const syncNetwork = () => setIsSlowNetwork(detectSlowNetwork());
+    syncNetwork();
+    conn.addEventListener?.("change", syncNetwork);
+    return () => {
+      conn.removeEventListener?.("change", syncNetwork);
+    };
+  }, []);
+
+  const showHeardHint = useCallback((msg: string, durationMs = 4200) => {
+    if (heardHintTimerRef.current !== null) {
+      window.clearTimeout(heardHintTimerRef.current);
+    }
+    setHeardHint(msg);
+    heardHintTimerRef.current = window.setTimeout(() => {
+      heardHintTimerRef.current = null;
+      setHeardHint(null);
+    }, durationMs);
+  }, []);
+
+  // Instant local cache hydration + initial backend sync (critical for slow connections)
+  useEffect(() => {
+    try {
+      const cachedRaw = window.localStorage.getItem(STATE_CACHE_KEY);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw) as Partial<PeeStateResponse>;
+        if (Array.isArray(cached.memories)) setMemories(cached.memories);
+        if (Array.isArray(cached.customCricketRules)) {
+          setCustomCricketRules(cached.customCricketRules);
+        }
+        if (Array.isArray(cached.messages)) setMessages(cached.messages);
+        if (cached.settings) setSettings(cached.settings);
+      }
+    } catch {
+      // ignore storage errors
+    }
+
     fetch("/api/pee/state")
       .then((res) => res.json())
       .then((data: PeeStateResponse) => {
         if (Array.isArray(data.memories)) setMemories(data.memories);
+        if (Array.isArray(data.customCricketRules)) setCustomCricketRules(data.customCricketRules);
         if (Array.isArray(data.messages)) setMessages(data.messages);
         if (Array.isArray(data.actionLogs)) setActionLogs(data.actionLogs);
         if (data.settings) setSettings(data.settings);
         setElevenLabsAvailable(Boolean(data.elevenLabsAvailable));
+        try {
+          window.localStorage.setItem(
+            STATE_CACHE_KEY,
+            JSON.stringify({
+              memories: data.memories,
+              customCricketRules: data.customCricketRules,
+              messages: (data.messages || []).slice(-40),
+              settings: data.settings,
+            })
+          );
+        } catch {
+          // ignore storage quota errors
+        }
       })
       .catch(() => {
         setErrorMsg("Could not connect to P.I backend.");
@@ -213,9 +289,26 @@ export default function App() {
 
   const audioUrlRef = useRef<string | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const aiInputGainRef = useRef<GainNode | null>(null);
+  const aiPresenceFilterRef = useRef<BiquadFilterNode | null>(null);
+  const aiAnalyserRef = useRef<AnalyserNode | null>(null);
+  const aiFreqBinsRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const nextPlayTimeRef = useRef<number>(0);
   const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
+  const activePlaybackResolversRef = useRef<Set<() => void>>(new Set());
   const pcmEndTimerRef = useRef<number | null>(null);
+  const voiceNameRef = useRef<PeeSettings["voiceName"]>(settings.voiceName);
+
+  useEffect(() => {
+    voiceNameRef.current = settings.voiceName;
+    const isFenrir = settings.voiceName === "Fenrir";
+    if (aiInputGainRef.current) {
+      aiInputGainRef.current.gain.value = isFenrir ? 3.5 : 2.6;
+    }
+    if (aiPresenceFilterRef.current) {
+      aiPresenceFilterRef.current.gain.value = isFenrir ? 3.5 : 2.0;
+    }
+  }, [settings.voiceName]);
 
   const ensureAudioContext = useCallback((): AudioContext | null => {
     if (typeof window === "undefined") return null;
@@ -225,10 +318,47 @@ export default function App() {
         .webkitAudioContext;
     if (!Ctx) return null;
     if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
-      audioCtxRef.current = new Ctx({
+      const ctx = new Ctx({
         sampleRate: 24000,
         latencyHint: "interactive",
       });
+      audioCtxRef.current = ctx;
+
+      const isFenrir = voiceNameRef.current === "Fenrir";
+      const inputGain = ctx.createGain();
+      inputGain.gain.value = isFenrir ? 3.5 : 2.6;
+
+      // Boost vocal presence (~2.2kHz) so deep voices like Fenrir stay loud and crisp on phone speakers
+      const presenceFilter = ctx.createBiquadFilter();
+      presenceFilter.type = "highshelf";
+      presenceFilter.frequency.value = 2200;
+      presenceFilter.gain.value = isFenrir ? 3.5 : 2.0;
+
+      // Soft ceiling limiter prevents digital clipping while keeping overall speech loudness high
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -6;
+      compressor.knee.value = 6;
+      compressor.ratio.value = 12;
+      compressor.attack.value = 0.002;
+      compressor.release.value = 0.08;
+
+      const makeupGain = ctx.createGain();
+      makeupGain.gain.value = 1.25;
+
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      analyser.smoothingTimeConstant = 0.65;
+
+      inputGain.connect(presenceFilter);
+      presenceFilter.connect(compressor);
+      compressor.connect(makeupGain);
+      makeupGain.connect(analyser);
+      analyser.connect(ctx.destination);
+
+      aiInputGainRef.current = inputGain;
+      aiPresenceFilterRef.current = presenceFilter;
+      aiAnalyserRef.current = analyser;
+      aiFreqBinsRef.current = new Uint8Array(analyser.frequencyBinCount);
     }
     if (audioCtxRef.current.state === "suspended") {
       void audioCtxRef.current.resume();
@@ -285,6 +415,7 @@ export default function App() {
       let bestScore = -999;
       let bestIsMale = false;
 
+      const wantOdia = targetLang.toLowerCase().startsWith("or");
       const wantHindi = targetLang.toLowerCase().startsWith("hi");
 
       for (const v of voices) {
@@ -294,7 +425,12 @@ export default function App() {
         const isFemale = femaleRe.test(name);
 
         let score = 0;
-        if (wantHindi) {
+        if (wantOdia) {
+          if (lang === "or-in") score += 65;
+          else if (lang.startsWith("or")) score += 52;
+          else if (lang === "hi-in") score += 32;
+          else if (lang === "en-in") score += 20;
+        } else if (wantHindi) {
           if (lang === "hi-in") score += 60;
           else if (lang.startsWith("hi")) score += 48;
           else if (lang === "en-in") score += 22;
@@ -322,8 +458,44 @@ export default function App() {
     []
   );
 
+  const isAudioPlayingNow = useCallback((): boolean => {
+    if (statusRef.current === "speaking" || statusRef.current === "waking") {
+      return true;
+    }
+    if (pcmEndTimerRef.current !== null || activeSourcesRef.current.size > 0) {
+      return true;
+    }
+    if (
+      audioRef.current &&
+      !audioRef.current.paused &&
+      !audioRef.current.ended &&
+      audioRef.current.currentTime > 0
+    ) {
+      return true;
+    }
+    if (
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window &&
+      window.speechSynthesis.speaking
+    ) {
+      return true;
+    }
+    return false;
+  }, []);
+
+  const isSpeechOutputActive = useCallback((): boolean => {
+    if (statusRef.current === "thinking" || isAudioPlayingNow()) {
+      return true;
+    }
+    return Date.now() < postSpeechCooldownUntilRef.current;
+  }, [isAudioPlayingNow]);
+
   const stopSpeechOutput = useCallback(() => {
     speechSeqRef.current += 1;
+    if (speechKeepAliveTimerRef.current !== null) {
+      window.clearInterval(speechKeepAliveTimerRef.current);
+      speechKeepAliveTimerRef.current = null;
+    }
     if (pcmEndTimerRef.current !== null) {
       window.clearTimeout(pcmEndTimerRef.current);
       pcmEndTimerRef.current = null;
@@ -338,10 +510,20 @@ export default function App() {
     }
     activeSourcesRef.current.clear();
     nextPlayTimeRef.current = 0;
+    for (const resolvePlayback of activePlaybackResolversRef.current) {
+      resolvePlayback();
+    }
+    activePlaybackResolversRef.current.clear();
 
     if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.currentTime = 0;
+      try {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+        audioRef.current.removeAttribute("src");
+        audioRef.current.load();
+      } catch {
+        // ignore audio reset errors
+      }
     }
     if (audioUrlRef.current) {
       URL.revokeObjectURL(audioUrlRef.current);
@@ -366,12 +548,20 @@ export default function App() {
         return false;
       }
 
+      const synth = window.speechSynthesis;
+      const wasSpeaking = synth.speaking || synth.pending;
+
       // Stop any previous audio or utterance before starting the new one
       stopSpeechOutput();
-      if (isPausedRef.current) return false;
-
       const mySeq = speechSeqRef.current;
-      const synth = window.speechSynthesis;
+
+      // Chrome/Android drops or mutes speechSynthesis.speak() if called on the same tick as cancel()
+      if (wasSpeaking) {
+        await new Promise((r) => window.setTimeout(r, 60));
+      }
+      if (isPausedRef.current || speechSeqRef.current !== mySeq) {
+        return false;
+      }
       const voices =
         browserVoicesRef.current.length > 0
           ? browserVoicesRef.current
@@ -380,15 +570,19 @@ export default function App() {
         browserVoicesRef.current = voices;
       }
 
-      // Keep hi-IN for Hindi mode or any Devanagari text (and default hi-IN per user spec)
+      // Select or-IN for Odia script/mode, hi-IN for Hindi mode/Devanagari, or en-IN for pure English
+      const hasOdiaScript = /[\u0B00-\u0B7F]/.test(cleanText);
+      const hasHindiScript = /[\u0900-\u097F]/.test(cleanText);
       const targetLang =
-        settings.language === "en" && !/[\u0900-\u097F]/.test(cleanText)
+        hasOdiaScript || settings.language === "or"
+          ? "or-IN"
+          : settings.language === "en" && !hasHindiScript
           ? "en-IN"
           : "hi-IN";
       const { voice, isMale } = pickPreferredMaleVoice(voices, targetLang);
 
       setErrorMsg(null);
-      setStatus("speaking");
+      updateStatus("speaking");
 
       return await new Promise<boolean>((resolve) => {
         try {
@@ -403,15 +597,56 @@ export default function App() {
           utterance.volume = 1.0;
 
           let settled = false;
+          let watchdogTimer: number | null = null;
+          const startedAt = Date.now();
+          const maxDurationMs = Math.max(2200, Math.min(18000, cleanText.length * 115 + 1800));
+
           const finish = (ok: boolean) => {
             if (settled) return;
             settled = true;
+            if (watchdogTimer !== null) {
+              window.clearTimeout(watchdogTimer);
+              watchdogTimer = null;
+            }
+            if (speechKeepAliveTimerRef.current !== null) {
+              window.clearInterval(speechKeepAliveTimerRef.current);
+              speechKeepAliveTimerRef.current = null;
+            }
+            if (ok) {
+              postSpeechCooldownUntilRef.current = Date.now() + 220;
+            }
             if (speechSeqRef.current === mySeq && isOnRef.current && !isPausedRef.current) {
-              setStatus("idle");
+              updateStatus(micOpenRef.current ? "listening" : "idle");
               resumeUnlimitedListeningRef.current();
             }
             resolve(ok);
           };
+
+          // Watchdog guarantees mic NEVER locks up if Android/Chrome drops speechSynthesis.onend
+          watchdogTimer = window.setTimeout(() => finish(true), maxDurationMs);
+
+          // Poll every 250ms to catch silent Android/Chrome endings without stuttering audio
+          let lastResumePulse = startedAt;
+          speechKeepAliveTimerRef.current = window.setInterval(() => {
+            if (settled) return;
+            try {
+              if (!synth.speaking && !synth.pending && Date.now() - startedAt > 700) {
+                finish(true);
+                return;
+              }
+              if (
+                synth.speaking &&
+                !synth.paused &&
+                Date.now() - lastResumePulse >= 9500
+              ) {
+                lastResumePulse = Date.now();
+                synth.pause();
+                synth.resume();
+              }
+            } catch {
+              // ignore browser quirk
+            }
+          }, 250);
 
           utterance.onend = () => finish(true);
           utterance.onerror = (ev) => {
@@ -423,14 +658,74 @@ export default function App() {
             }
           };
 
+          try {
+            synth.resume();
+          } catch {
+            // ignore resume errors
+          }
           synth.speak(utterance);
         } catch {
           resolve(false);
         }
       });
     },
-    [pickPreferredMaleVoice, settings.language, stopSpeechOutput]
+    [pickPreferredMaleVoice, settings.language, stopSpeechOutput, updateStatus]
   );
+
+  // Drive edge RGB visualizer during P.I speech output (PCM AnalyserNode or speechSynthesis cadence)
+  useEffect(() => {
+    if (!isOn) {
+      visualizerEnergyRef.current = { level: 0, bands: [0, 0, 0, 0], source: "idle" };
+      return;
+    }
+    if (status !== "speaking") {
+      return;
+    }
+    let phase = 0;
+    const id = window.setInterval(() => {
+      if (statusRef.current !== "speaking") return;
+      const analyser = aiAnalyserRef.current;
+      const bins = aiFreqBinsRef.current;
+      if (analyser && bins && activeSourcesRef.current.size > 0) {
+        analyser.getByteFrequencyData(bins);
+        const step = Math.max(1, Math.floor(bins.length / 4));
+        const readBand = (g: number) => {
+          const s = g * step;
+          const e = Math.min(bins.length, s + step);
+          let sum = 0;
+          for (let i = s; i < e; i++) sum += bins[i];
+          return Math.min(1, sum / Math.max(1, (e - s) * 185));
+        };
+        const b0 = readBand(0);
+        const b1 = readBand(1);
+        const b2 = readBand(2);
+        const b3 = readBand(3);
+        const level = Math.min(1, (b0 + b1 + b2 + b3) / 3.2);
+        visualizerEnergyRef.current = {
+          level,
+          bands: [b0, b1, b2, b3],
+          source: "ai",
+        };
+      } else {
+        phase += 0.42;
+        const b0 = 0.35 + 0.35 * Math.abs(Math.sin(phase));
+        const b1 = 0.4 + 0.4 * Math.abs(Math.cos(phase * 1.3));
+        const b2 = 0.3 + 0.38 * Math.abs(Math.sin(phase * 1.7 + 1));
+        const b3 = 0.25 + 0.3 * Math.abs(Math.cos(phase * 2.1));
+        visualizerEnergyRef.current = {
+          level: Math.min(1, (b0 + b1 + b2) / 2.4),
+          bands: [b0, b1, b2, b3],
+          source: "ai",
+        };
+      }
+    }, 36);
+    return () => {
+      window.clearInterval(id);
+      if (visualizerEnergyRef.current.source === "ai") {
+        visualizerEnergyRef.current = { level: 0, bands: [0, 0, 0, 0], source: "idle" };
+      }
+    };
+  }, [isOn, status]);
 
   const enqueuePcmChunks = useCallback(
     (pcmBase64List: string[]) => {
@@ -470,7 +765,13 @@ export default function App() {
 
       const source = ctx.createBufferSource();
       source.buffer = buffer;
-      source.connect(ctx.destination);
+      if (aiInputGainRef.current) {
+        source.connect(aiInputGainRef.current);
+      } else if (aiAnalyserRef.current) {
+        source.connect(aiAnalyserRef.current);
+      } else {
+        source.connect(ctx.destination);
+      }
 
       const leadIn = nextPlayTimeRef.current === 0 ? 0.03 : 0.01;
       const startAt = Math.max(ctx.currentTime + leadIn, nextPlayTimeRef.current);
@@ -486,35 +787,40 @@ export default function App() {
 
   const resumeUnlimitedListeningRef = useRef<() => void>(() => {});
 
-  const finishPcmStream = useCallback((warningMessage?: string | null) => {
-    if (warningMessage) {
-      setErrorMsg(warningMessage);
-    }
-    if (isPausedRef.current) {
-      return;
-    }
-    const ctx = audioCtxRef.current;
-    const remainingMs = ctx
-      ? Math.max(0, (nextPlayTimeRef.current - ctx.currentTime) * 1000)
-      : 0;
-    if (pcmEndTimerRef.current !== null) {
-      window.clearTimeout(pcmEndTimerRef.current);
-    }
-    if (remainingMs <= 30) {
-      if (isOnRef.current && !isPausedRef.current) {
-        setStatus("idle");
-        resumeUnlimitedListeningRef.current();
+  const finishPcmStream = useCallback(
+    (warningMessage?: string | null) => {
+      if (warningMessage) {
+        setErrorMsg(warningMessage);
       }
-      return;
-    }
-    pcmEndTimerRef.current = window.setTimeout(() => {
-      pcmEndTimerRef.current = null;
-      if (isOnRef.current && !isPausedRef.current) {
-        setStatus("idle");
-        resumeUnlimitedListeningRef.current();
+      if (isPausedRef.current) {
+        return;
       }
-    }, remainingMs + 40);
-  }, []);
+      const ctx = audioCtxRef.current;
+      const remainingMs = ctx
+        ? Math.max(0, (nextPlayTimeRef.current - ctx.currentTime) * 1000)
+        : 0;
+      if (pcmEndTimerRef.current !== null) {
+        window.clearTimeout(pcmEndTimerRef.current);
+      }
+      if (remainingMs <= 30) {
+        postSpeechCooldownUntilRef.current = Date.now() + 260;
+        if (isOnRef.current && !isPausedRef.current) {
+          updateStatus(micOpenRef.current ? "listening" : "idle");
+          resumeUnlimitedListeningRef.current();
+        }
+        return;
+      }
+      pcmEndTimerRef.current = window.setTimeout(() => {
+        pcmEndTimerRef.current = null;
+        postSpeechCooldownUntilRef.current = Date.now() + 260;
+        if (isOnRef.current && !isPausedRef.current) {
+          updateStatus(micOpenRef.current ? "listening" : "idle");
+          resumeUnlimitedListeningRef.current();
+        }
+      }, remainingMs + 40);
+    },
+    [updateStatus]
+  );
 
   const playMaleAudio = useCallback(
     async (
@@ -540,7 +846,7 @@ export default function App() {
             setErrorMsg(options.warningMessage);
           }
           if (speechSeqRef.current === callSeq && isOnRef.current && !isPausedRef.current) {
-            setStatus("idle");
+            updateStatus(micOpenRef.current ? "listening" : "idle");
             resumeUnlimitedListeningRef.current();
           }
         }
@@ -548,7 +854,7 @@ export default function App() {
       }
 
       if (isPausedRef.current) return;
-      setStatus("speaking");
+      updateStatus("speaking");
       let usedFallback = false;
 
       try {
@@ -587,32 +893,102 @@ export default function App() {
         for (let i = 0; i < binary.length; i++) {
           bytes[i] = binary.charCodeAt(i);
         }
-        const audioBlob = new Blob([bytes], { type: mimeType });
-        const blobUrl = URL.createObjectURL(audioBlob);
-        audioUrlRef.current = blobUrl;
 
-        await new Promise<void>((resolve, reject) => {
-          if (!audioRef.current) {
-            audioRef.current = new Audio();
-          }
-          const audio = audioRef.current;
-          audio.src = blobUrl;
-          audio.onended = () => {
-            if (audioUrlRef.current === blobUrl) {
-              URL.revokeObjectURL(blobUrl);
-              audioUrlRef.current = null;
+        let playedViaWebAudio = false;
+        const ctx = ensureAudioContext();
+        if (ctx) {
+          try {
+            if (ctx.state === "suspended") {
+              await ctx.resume();
             }
-            resolve();
-          };
-          audio.onerror = () => reject(new Error("Audio playback failed."));
-          audio.play().catch(() => {
-            reject(
-              new Error(
-                "Tap Play voice on P.I's message to hear the male voice."
-              )
-            );
+            const decoded = await ctx.decodeAudioData(bytes.buffer.slice(0));
+            if (speechSeqRef.current !== callSeq || isPausedRef.current) {
+              return;
+            }
+            await new Promise<void>((resolve) => {
+              let settled = false;
+              const finishPlayback = () => {
+                if (settled) return;
+                settled = true;
+                window.clearTimeout(cleanupTimer);
+                activePlaybackResolversRef.current.delete(finishPlayback);
+                activeSourcesRef.current.delete(source);
+                resolve();
+              };
+              const source = ctx.createBufferSource();
+              source.buffer = decoded;
+              if (aiInputGainRef.current) {
+                source.connect(aiInputGainRef.current);
+              } else if (aiAnalyserRef.current) {
+                source.connect(aiAnalyserRef.current);
+              } else {
+                source.connect(ctx.destination);
+              }
+              const cleanupTimer = window.setTimeout(
+                finishPlayback,
+                Math.max(2500, Math.ceil(decoded.duration * 1000) + 1200)
+              );
+              activePlaybackResolversRef.current.add(finishPlayback);
+              activeSourcesRef.current.add(source);
+              source.onended = finishPlayback;
+              source.start(0);
+            });
+            playedViaWebAudio = true;
+          } catch {
+            playedViaWebAudio = false;
+          }
+        }
+
+        if (!playedViaWebAudio) {
+          if (speechSeqRef.current !== callSeq || isPausedRef.current) {
+            return;
+          }
+          const audioBlob = new Blob([bytes], { type: mimeType });
+          const blobUrl = URL.createObjectURL(audioBlob);
+          audioUrlRef.current = blobUrl;
+
+          await new Promise<void>((resolve, reject) => {
+            if (!audioRef.current) {
+              audioRef.current = new Audio();
+            }
+            const audio = audioRef.current;
+            audio.volume = 1.0;
+            let settled = false;
+            const finishElementPlayback = () => {
+              if (settled) return;
+              settled = true;
+              window.clearTimeout(cleanupTimer);
+              activePlaybackResolversRef.current.delete(finishElementPlayback);
+              if (audioUrlRef.current === blobUrl) {
+                URL.revokeObjectURL(blobUrl);
+                audioUrlRef.current = null;
+              }
+              resolve();
+            };
+            const cleanupTimer = window.setTimeout(finishElementPlayback, 22000);
+            activePlaybackResolversRef.current.add(finishElementPlayback);
+            audio.src = blobUrl;
+            audio.onended = finishElementPlayback;
+            audio.onerror = () => {
+              if (settled) return;
+              settled = true;
+              window.clearTimeout(cleanupTimer);
+              activePlaybackResolversRef.current.delete(finishElementPlayback);
+              reject(new Error("Audio playback failed."));
+            };
+            audio.play().catch(() => {
+              if (settled) return;
+              settled = true;
+              window.clearTimeout(cleanupTimer);
+              activePlaybackResolversRef.current.delete(finishElementPlayback);
+              reject(
+                new Error(
+                  "Tap Play voice on P.I's message to hear the male voice."
+                )
+              );
+            });
           });
-        });
+        }
       } catch (err) {
         if (speechSeqRef.current !== callSeq || isPausedRef.current) {
           return;
@@ -627,7 +1003,7 @@ export default function App() {
               : "Could not play P.I's voice right now.";
           setErrorMsg(msg);
           if (isOnRef.current && !isPausedRef.current) {
-            setStatus("idle");
+            updateStatus(micOpenRef.current ? "listening" : "idle");
             resumeUnlimitedListeningRef.current();
           }
         }
@@ -638,12 +1014,64 @@ export default function App() {
           isOnRef.current &&
           !isPausedRef.current
         ) {
-          setStatus("idle");
+          postSpeechCooldownUntilRef.current = Date.now() + 260;
+          updateStatus(micOpenRef.current ? "listening" : "idle");
           resumeUnlimitedListeningRef.current();
         }
       }
     },
-    [settings.voiceName, speakWithBrowserFallback, stopSpeechOutput]
+    [ensureAudioContext, settings.voiceName, speakWithBrowserFallback, stopSpeechOutput, updateStatus]
+  );
+
+  const preloadVoiceCues = useCallback(async () => {
+    if (cuesPreloadedRef.current) return;
+    cuesPreloadedRef.current = true;
+    try {
+      const res = await fetch("/api/pee/cues");
+      if (!res.ok) {
+        cuesPreloadedRef.current = false;
+        return;
+      }
+      const data = (await res.json()) as Partial<
+        Record<CueKey, { audioBase64: string; mimeType: string } | null>
+      >;
+      (["bol", "thikHai", "repeat"] as const).forEach((key) => {
+        if (data[key]?.audioBase64) {
+          cueAudioCacheRef.current[key] = data[key]!;
+        }
+      });
+    } catch {
+      cuesPreloadedRef.current = false;
+    }
+  }, []);
+
+  const playInstantCue = useCallback(
+    async (cueKey: CueKey) => {
+      isCuePlayingRef.current = true;
+      cueGuardUntilRef.current = Date.now() + 1800;
+      const phrase = VOICE_CUES[cueKey];
+      const cached = cueAudioCacheRef.current[cueKey];
+      try {
+        if (cached?.audioBase64) {
+          await playMaleAudio(
+            phrase,
+            cached.audioBase64,
+            cached.mimeType,
+            cueKey === "bol" ? "energetic" : "warm",
+            { allowFetch: false }
+          );
+        } else {
+          await speakWithBrowserFallback(phrase);
+        }
+      } finally {
+        cueGuardUntilRef.current = Date.now() + 140;
+        isCuePlayingRef.current = false;
+        if (isOnRef.current) {
+          updateStatus(micOpenRef.current ? "listening" : "idle");
+        }
+      }
+    },
+    [playMaleAudio, speakWithBrowserFallback, updateStatus]
   );
 
   const stopScreenShare = useCallback(() => {
@@ -754,7 +1182,7 @@ export default function App() {
       screenVideoRef.current.videoWidth > 0
     ) {
       const video = screenVideoRef.current;
-      const maxWidth = 960;
+      const maxWidth = isSlowNetwork ? 640 : 960;
       const scale = Math.min(1, maxWidth / video.videoWidth);
       const canvas = document.createElement("canvas");
       canvas.width = Math.round(video.videoWidth * scale);
@@ -762,7 +1190,7 @@ export default function App() {
       const ctx = canvas.getContext("2d");
       if (ctx) {
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const jpegQuality = isLowPowerActive ? 0.5 : 0.65;
+        const jpegQuality = isSlowNetwork ? 0.42 : isLowPowerActive ? 0.5 : 0.65;
         const dataUrl = canvas.toDataURL("image/jpeg", jpegQuality);
         const base64 = dataUrl.split(",")[1];
         if (base64) {
@@ -829,7 +1257,7 @@ export default function App() {
     }
 
     return null;
-  }, [hudPhase, isLowPowerActive, screenMode, uploadedScreen]);
+  }, [hudPhase, isLowPowerActive, isSlowNetwork, screenMode, uploadedScreen]);
 
   const stopListening = useCallback(() => {
     silentMicSeqRef.current += 1;
@@ -837,19 +1265,11 @@ export default function App() {
       window.clearTimeout(micRestartTimerRef.current);
       micRestartTimerRef.current = null;
     }
-    if (fallbackVadTimerRef.current !== null) {
-      window.clearInterval(fallbackVadTimerRef.current);
-      fallbackVadTimerRef.current = null;
-    }
     if (silentMicRef.current) {
       silentMicRef.current.stop();
       silentMicRef.current = null;
     }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      mediaRecorderRef.current.stop();
-    }
     setIsListening(false);
-    setIsRecordingFallback(false);
   }, []);
 
   const scheduleStreamingDelta = useCallback((peeMessageId: string, text: string) => {
@@ -942,38 +1362,71 @@ export default function App() {
     []
   );
 
-  const haltAndPauseAssistant = useCallback(() => {
-    lastInterruptAtRef.current = Date.now();
+  const muteMicWithCue = useCallback(() => {
     if (streamAbortRef.current) {
       streamAbortRef.current.abort();
       streamAbortRef.current = null;
     }
     clearStreamingDraft();
     stopSpeechOutput();
-    isPausedRef.current = true;
-    statusRef.current = "paused";
-    setStatus("paused");
-    resumeUnlimitedListeningRef.current();
-  }, [clearStreamingDraft, stopSpeechOutput]);
-
-  const resumeAssistantFromPause = useCallback(() => {
-    lastInterruptAtRef.current = Date.now();
     isPausedRef.current = false;
-    manualMicPausedRef.current = false;
-    if (!isOnRef.current) {
-      setIsOn(true);
-      isOnRef.current = true;
+    micOpenRef.current = false;
+    setIsMicOpen(false);
+    void playInstantCue("thikHai");
+  }, [clearStreamingDraft, playInstantCue, stopSpeechOutput]);
+
+  const openMicWithCue = useCallback(() => {
+    isPausedRef.current = false;
+    micOpenRef.current = true;
+    setIsMicOpen(true);
+    void playInstantCue("bol");
+  }, [playInstantCue]);
+
+  const handleBargeIn = useCallback(() => {
+    if (
+      !isOnRef.current ||
+      !micOpenRef.current ||
+      isCuePlayingRef.current ||
+      Date.now() < cueGuardUntilRef.current
+    ) {
+      return;
     }
-    statusRef.current = "idle";
-    setStatus("idle");
-    resumeUnlimitedListeningRef.current();
-  }, []);
+    if (streamAbortRef.current) {
+      streamAbortRef.current.abort();
+      streamAbortRef.current = null;
+    }
+    utteranceInFlightRef.current = false;
+    cueGuardUntilRef.current = 0;
+    postSpeechCooldownUntilRef.current = 0;
+    clearStreamingDraft();
+    stopSpeechOutput();
+    micOpenRef.current = true;
+    setIsMicOpen(true);
+    updateStatus("listening");
+  }, [clearStreamingDraft, stopSpeechOutput, updateStatus]);
 
   const handleSendMessage = useCallback(
     async (text: string) => {
       const trimmedCommand = text.trim();
-      if (SHUSH_KEYWORD_RE.test(trimmedCommand)) {
-        haltAndPauseAssistant();
+      if (MUTE_KEYWORD_RE.test(trimmedCommand)) {
+        if (!isOnRef.current) {
+          setIsOn(true);
+          isOnRef.current = true;
+        }
+        muteMicWithCue();
+        return;
+      }
+      if (
+        /^(?:hey|ok|okay|sun|suno)?[\s,.:-]*(?:p|pi|p\.i\.?|pee|पी|ପି|ପୀ)[\s,.:-]*(?:mic|mike|माइक|ମାଇକ୍)[\s,.:-]*(?:on|chalu|start|ऑन|चालू|ଅନ୍|ଚାଲୁ)(?:[\s,.:-]*(?:kar|karo|kardo|कर|करो|କର))?[\s,.:!?-]*$/i.test(
+          trimmedCommand
+        )
+      ) {
+        if (!isOnRef.current) {
+          setIsOn(true);
+          isOnRef.current = true;
+        }
+        openMicWithCue();
+        resumeUnlimitedListeningRef.current();
         return;
       }
       if (isPausedRef.current) {
@@ -994,7 +1447,7 @@ export default function App() {
         setIsOn(true);
         isOnRef.current = true;
       }
-      setStatus("thinking");
+      updateStatus("thinking");
 
       if (/\b(open|start|launch)?\s*(the\s+)?qr(\s+code)?\s*(scanner|scan)?\b|\bscan\s*(the\s+|a\s+|my\s+)?(qr|barcode)\b|qr\s*(स्कैन|खोल|चला)|स्कैनर\s*खोल/i.test(trimmedCommand)) {
         setIsQrScannerOpen(true);
@@ -1016,6 +1469,7 @@ export default function App() {
             documentName: attachedDocument?.name,
             documentText: attachedDocument?.text,
             webpageUrl: attachedWebpageUrl || undefined,
+            lowBandwidth: isSlowNetworkRef.current,
             stream: true,
           }),
         });
@@ -1042,7 +1496,7 @@ export default function App() {
             enqueuePcmChunks(chunks);
             if (!startedPcmStream) {
               startedPcmStream = true;
-              setStatus("speaking");
+              updateStatus("speaking");
             }
           },
           onEvent: async (ev) => {
@@ -1107,7 +1561,7 @@ export default function App() {
           if (startedPcmStream) {
             finishPcmStream();
           } else {
-            setStatus("idle");
+            updateStatus(micOpenRef.current ? "listening" : "idle");
             resumeUnlimitedListeningRef.current();
           }
         }
@@ -1118,7 +1572,7 @@ export default function App() {
         }
         const msg = err instanceof Error ? err.message : "Failed to reach P.I.";
         setErrorMsg(msg);
-        setStatus(isOnRef.current ? "idle" : "off");
+        updateStatus(isOnRef.current ? (micOpenRef.current ? "listening" : "idle") : "off");
       }
     },
     [
@@ -1128,12 +1582,14 @@ export default function App() {
       clearStreamingDraft,
       enqueuePcmChunks,
       finishPcmStream,
-      haltAndPauseAssistant,
+      muteMicWithCue,
+      openMicWithCue,
       playMaleAudio,
       readNdjsonStream,
       scheduleStreamingDelta,
       stopSpeechOutput,
       unlockAudio,
+      updateStatus,
       uploadedScreen,
     ]
   );
@@ -1156,7 +1612,7 @@ export default function App() {
         setIsOn(true);
         isOnRef.current = true;
       }
-      setStatus("thinking");
+      updateStatus("thinking");
 
       try {
         const timezone =
@@ -1180,7 +1636,7 @@ export default function App() {
             enqueuePcmChunks(chunks);
             if (!startedPcmStream) {
               startedPcmStream = true;
-              setStatus("speaking");
+              updateStatus("speaking");
             }
           },
           onEvent: async (ev) => {
@@ -1240,7 +1696,7 @@ export default function App() {
           if (startedPcmStream) {
             finishPcmStream();
           } else {
-            setStatus("idle");
+            updateStatus("idle");
             resumeUnlimitedListeningRef.current();
           }
         }
@@ -1251,7 +1707,7 @@ export default function App() {
         }
         const msg = err instanceof Error ? err.message : "Failed to analyze QR code.";
         setErrorMsg(msg);
-        setStatus(isOnRef.current ? "idle" : "off");
+        updateStatus(isOnRef.current ? "idle" : "off");
       }
     },
     [
@@ -1263,6 +1719,7 @@ export default function App() {
       scheduleStreamingDelta,
       stopSpeechOutput,
       unlockAudio,
+      updateStatus,
     ]
   );
 
@@ -1274,7 +1731,7 @@ export default function App() {
         setIsOn(true);
         isOnRef.current = true;
       }
-      setStatus("thinking");
+      updateStatus("thinking");
 
       try {
         const res = await fetch("/api/pee/incoming-message", {
@@ -1300,10 +1757,10 @@ export default function App() {
         const msg =
           err instanceof Error ? err.message : "Failed to announce incoming message.";
         setErrorMsg(msg);
-        setStatus(isOnRef.current ? "idle" : "off");
+        updateStatus(isOnRef.current ? "idle" : "off");
       }
     },
-    [playMaleAudio, unlockAudio]
+    [playMaleAudio, unlockAudio, updateStatus]
   );
 
   const handleTriggerLowBatteryAlert = useCallback(
@@ -1314,7 +1771,7 @@ export default function App() {
         setIsOn(true);
         isOnRef.current = true;
       }
-      setStatus("thinking");
+      updateStatus("thinking");
 
       try {
         const timezone =
@@ -1346,10 +1803,10 @@ export default function App() {
         const msg =
           err instanceof Error ? err.message : "Failed to trigger low battery alert.";
         setErrorMsg(msg);
-        setStatus(isOnRef.current ? "idle" : "off");
+        updateStatus(isOnRef.current ? "idle" : "off");
       }
     },
-    [batteryLevel, isCharging, playMaleAudio, unlockAudio]
+    [batteryLevel, isCharging, playMaleAudio, unlockAudio, updateStatus]
   );
 
   // Monitor device battery for Low-Power Mode & <15% alert
@@ -1433,7 +1890,7 @@ export default function App() {
         // ignore transient poll errors
       }
     };
-    const pollIntervalMs = isLowPowerActive ? 15_000 : 2_500;
+    const pollIntervalMs = isLowPowerActive ? 15_000 : isSlowNetwork ? 12_000 : 2_500;
     const id = window.setInterval(() => {
       void poll();
     }, pollIntervalMs);
@@ -1441,54 +1898,241 @@ export default function App() {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [isLowPowerActive, isOn, playMaleAudio, settings.announceIncomingMsgs, status]);
+  }, [isLowPowerActive, isOn, isSlowNetwork, playMaleAudio, settings.announceIncomingMsgs, status]);
 
   const processSilentUtterance = useCallback(
     async (utterance: SilentMicUtterance) => {
-      if (manualMicPausedRef.current || micBlockedRef.current) return;
-      if (!alwaysOnMicRef.current && !isOnRef.current) return;
-      if (utteranceInFlightRef.current) return;
       if (
-        statusRef.current === "speaking" ||
-        statusRef.current === "waking" ||
-        statusRef.current === "thinking"
+        !isOnRef.current ||
+        manualMicPausedRef.current ||
+        micBlockedRef.current ||
+        utteranceInFlightRef.current ||
+        isCuePlayingRef.current ||
+        Date.now() < cueGuardUntilRef.current ||
+        isSpeechOutputActive()
       ) {
         return;
       }
 
-      if (voiceLockEnabledRef.current && voiceProfileRef.current && !isPausedRef.current) {
-        const fp = extractVoiceFingerprintFromPcm(
-          utterance.pcm,
-          utterance.sampleRate
-        );
-        if (!fp || fp.voicedFrames < 3) {
-          return;
-        }
-        const cmp = compareVoiceprints(
-          fp,
-          voiceProfileRef.current,
-          voiceLockStrictnessRef.current || "balanced"
-        );
-        const pct = Math.round(cmp.score * 100);
-        if (!cmp.isMatch) {
-          showVoiceNotice(
-            "rejected",
-            `Other voice ignored (${pct}%) · Voice Lock active for Goutam`
-          );
-          return;
-        }
-        showVoiceNotice("verified", `Voice verified · Goutam (${pct}%)`);
+      // Require clear human vocal speech (reject small knocks, taps, clicks, background murmur)
+      if (!hasHumanSpeech(utterance.pcm, utterance.sampleRate)) {
+        return;
       }
 
       utteranceInFlightRef.current = true;
-      const wasPaused = isPausedRef.current;
-      if (!wasPaused) {
-        setStatus("thinking");
-      }
 
       try {
         const buffer = await utterance.wavBlob.arrayBuffer();
+        if (!isOnRef.current || isCuePlayingRef.current || isSpeechOutputActive()) {
+          return;
+        }
         const base64 = uint8ArrayToBase64(new Uint8Array(buffer));
+
+        // Mode 1: App is ON, conversational Mic is OFF — listen ONLY for wake word "P"
+        if (!micOpenRef.current) {
+          showHeardHint('Awaj check ho rahi hai...', 3500);
+          const wakeController = new AbortController();
+          const wakeTimer = window.setTimeout(() => wakeController.abort(), 8500);
+          const startedAt = Date.now();
+          let res: Response;
+          try {
+            res = await fetch("/api/pee/wake-check", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              signal: wakeController.signal,
+              body: JSON.stringify({ audioBase64: base64, mimeType: "audio/wav" }),
+            });
+          } finally {
+            window.clearTimeout(wakeTimer);
+          }
+          const elapsed = Date.now() - startedAt;
+          if (elapsed > 4800 && !isSlowNetworkRef.current) {
+            setIsSlowNetwork(true);
+          }
+          if (!res.ok || !isOnRef.current) return;
+          const data = (await res.json()) as {
+            action?: "WAKE_P" | "WAKE_P_QUERY" | "MUTE" | "IGNORE";
+            heard?: string;
+            networkError?: boolean;
+          };
+          if (data.action === "WAKE_P" && isOnRef.current && !micOpenRef.current) {
+            setHeardHint(null);
+            utteranceInFlightRef.current = false;
+            openMicWithCue();
+          } else if (
+            data.action === "WAKE_P_QUERY" &&
+            data.heard &&
+            isOnRef.current &&
+            !micOpenRef.current
+          ) {
+            setHeardHint(null);
+            micOpenRef.current = true;
+            setIsMicOpen(true);
+            utteranceInFlightRef.current = false;
+            await handleSendMessage(data.heard);
+          } else if (data.networkError) {
+            setIsSlowNetwork(true);
+            showHeardHint('Network slow hai — dobara "P mic on kar" bolein', 3500);
+          } else if (data.heard) {
+            showHeardHint(`Sunai diya: "${data.heard}" · Shuru karne ke liye "P mic on kar" bolein`, 3800);
+          }
+          return;
+        }
+
+        // Mode 2: Mic is ON — direct single-turn streaming voice chat (halves latency)
+        if (!attachedDocument && !attachedWebpageUrl) {
+          setErrorMsg(null);
+          setHeardHint(null);
+          unlockAudio();
+          stopSpeechOutput();
+          clearStreamingDraft();
+
+          if (streamAbortRef.current) {
+            streamAbortRef.current.abort();
+          }
+          const abortController = new AbortController();
+          streamAbortRef.current = abortController;
+          const voiceTimeout = window.setTimeout(() => abortController.abort(), 22000);
+
+          updateStatus("thinking");
+
+          const timezone =
+            Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
+          const screenFrame = captureCurrentScreenFrame();
+          const voiceStartAt = Date.now();
+
+          let res: Response;
+          try {
+            res = await fetch("/api/pee/voice-chat", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              signal: abortController.signal,
+              body: JSON.stringify({
+                audioBase64: base64,
+                mimeType: "audio/wav",
+                timezone,
+                screenImageBase64: screenFrame?.base64,
+                screenMimeType: screenFrame?.mimeType,
+                lowBandwidth: isSlowNetworkRef.current,
+                stream: true,
+              }),
+            });
+          } finally {
+            window.clearTimeout(voiceTimeout);
+          }
+          if (Date.now() - voiceStartAt > 5200 && !isSlowNetworkRef.current) {
+            setIsSlowNetwork(true);
+          }
+          if (!res.ok) {
+            const errData = (await res.json()) as { error?: string };
+            throw new Error(errData.error || "Voice request failed.");
+          }
+
+          if (uploadedScreen) {
+            setUploadedScreen(null);
+          }
+
+          let latestReplyText = "";
+          let startedPcmStream = false;
+          let audioFinalized = false;
+          let abortedOrIgnored = false;
+
+          await readNdjsonStream(res, {
+            onAudioBatch: (chunks) => {
+              enqueuePcmChunks(chunks);
+              if (!startedPcmStream) {
+                startedPcmStream = true;
+                updateStatus("speaking");
+              }
+            },
+            onEvent: async (ev) => {
+              if (ev.type === "error") {
+                throw new Error(String(ev.error || "P.I could not reply right now."));
+              }
+              if (ev.type === "no_speech") {
+                abortedOrIgnored = true;
+                if (isOnRef.current) {
+                  updateStatus(micOpenRef.current ? "listening" : "idle");
+                } else {
+                  updateStatus("off");
+                }
+                return;
+              }
+              if (ev.type === "mute" || ev.type === "shush") {
+                abortedOrIgnored = true;
+                utteranceInFlightRef.current = false;
+                muteMicWithCue();
+                return;
+              }
+              if (ev.type === "reply_start") {
+                const userMessage = ev.userMessage as ChatMessage;
+                const peeMessageId = String(ev.peeMessageId);
+                if (
+                  userMessage?.text &&
+                  /\b(open|start|launch)?\s*(the\s+)?qr(\s+code)?\s*(scanner|scan)?\b|\bscan\s*(the\s+|a\s+|my\s+)?(qr|barcode)\b|qr\s*(स्कैन|खोल|चला)|स्कैनर\s*खोल/i.test(
+                    userMessage.text
+                  )
+                ) {
+                  setIsQrScannerOpen(true);
+                }
+                setMessages((prev) => [...prev, userMessage]);
+                setStreamingMessage({
+                  id: peeMessageId,
+                  role: "pee",
+                  text: "...",
+                  timestamp: new Date().toISOString(),
+                });
+              }
+              if (ev.type === "delta") {
+                const peeMessageId = String(ev.peeMessageId);
+                const partialText = String(ev.text || "");
+                latestReplyText = partialText;
+                scheduleStreamingDelta(peeMessageId, partialText);
+              }
+              if (ev.type === "reply" || ev.type === "single") {
+                const peeMessage = ev.peeMessage as ChatMessage;
+                latestReplyText = peeMessage.text;
+                clearStreamingDraft();
+                setMessages((prev) => [...prev, peeMessage]);
+                if (peeMessage.qrActionTriggered) {
+                  setIsQrScannerOpen(true);
+                }
+                if (Array.isArray(ev.memories)) setMemories(ev.memories as MemoryItem[]);
+                if (Array.isArray(ev.actionLogs)) setActionLogs(ev.actionLogs as PhoneAction[]);
+                if (ev.settings) setSettings(ev.settings as PeeSettings);
+              }
+              if (ev.type === "audio_done") {
+                audioFinalized = true;
+                finishPcmStream(ev.ttsWarning as string | null | undefined);
+              }
+              if (ev.type === "audio" || ev.type === "single") {
+                audioFinalized = true;
+                await playMaleAudio(
+                  latestReplyText,
+                  ev.audioBase64 as string | null | undefined,
+                  ev.audioMimeType as string | null | undefined,
+                  ev.emotion as VoiceEmotion | undefined,
+                  {
+                    allowFetch: false,
+                    warningMessage: ev.ttsWarning as string | null | undefined,
+                  }
+                );
+              }
+            },
+          });
+
+          if (!abortedOrIgnored && !audioFinalized && isOnRef.current) {
+            if (startedPcmStream) {
+              finishPcmStream();
+            } else {
+              updateStatus(micOpenRef.current ? "listening" : "idle");
+              resumeUnlimitedListeningRef.current();
+            }
+          }
+          return;
+        }
+
+        // Attached doc/webpage uses transcribe -> handleSendMessage
         const res = await fetch("/api/pee/transcribe", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1501,74 +2145,87 @@ export default function App() {
 
         const transcript = String(data.text || "").trim();
         if (!transcript) {
-          if (isPausedRef.current) {
-            setStatus("paused");
-          } else if (isOnRef.current) {
-            setStatus(silentMicRef.current?.isActive() ? "listening" : "idle");
-          } else {
-            setStatus("off");
-          }
+          updateStatus(isOnRef.current ? (micOpenRef.current ? "listening" : "idle") : "off");
           return;
         }
 
-        if (SHUSH_KEYWORD_RE.test(transcript)) {
-          haltAndPauseAssistant();
+        if (MUTE_KEYWORD_RE.test(transcript)) {
+          utteranceInFlightRef.current = false;
+          muteMicWithCue();
           return;
-        }
-
-        if (isPausedRef.current) {
-          if (RESUME_KEYWORD_RE.test(transcript)) {
-            resumeAssistantFromPause();
-          }
-          return;
-        }
-
-        const keepContinuous =
-          alwaysOnMicRef.current || (isOnRef.current && unlimitedTalkRef.current);
-        if (!keepContinuous) {
-          stopListening();
         }
 
         await handleSendMessage(transcript);
       } catch (err) {
-        if (!isPausedRef.current) {
-          const msg =
-            err instanceof Error ? err.message : "Could not transcribe audio.";
-          setErrorMsg(msg);
-          setStatus(isOnRef.current ? "idle" : "off");
+        clearStreamingDraft();
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
         }
+        const msg = err instanceof Error ? err.message : "Could not process voice.";
+        setErrorMsg(msg);
+        updateStatus(isOnRef.current ? (micOpenRef.current ? "listening" : "idle") : "off");
       } finally {
         utteranceInFlightRef.current = false;
       }
     },
     [
-      haltAndPauseAssistant,
+      attachedDocument,
+      attachedWebpageUrl,
+      captureCurrentScreenFrame,
+      clearStreamingDraft,
+      enqueuePcmChunks,
+      finishPcmStream,
       handleSendMessage,
-      resumeAssistantFromPause,
-      showVoiceNotice,
-      stopListening,
+      isSpeechOutputActive,
+      muteMicWithCue,
+      openMicWithCue,
+      playMaleAudio,
+      readNdjsonStream,
+      scheduleStreamingDelta,
+      showHeardHint,
+      stopSpeechOutput,
+      unlockAudio,
+      updateStatus,
+      uploadedScreen,
     ]
   );
 
-  // Silent Web Audio listener: captures speech via getUserMedia with zero Android/browser start tone
+  // Silent Web Audio listener: zero Android/browser tone; runs ONLY when App is On
   const startSilentListening = useCallback(async (): Promise<boolean> => {
-    if (!isSilentMicSupported() || micBlockedRef.current) return false;
+    if (!isOnRef.current || !isSilentMicSupported() || micBlockedRef.current) {
+      return false;
+    }
     if (silentMicRef.current?.isActive()) {
       setIsListening(true);
-      if (isOnRef.current && (statusRef.current === "idle" || statusRef.current === "off")) {
-        setStatus("listening");
-      }
+      updateStatus(micOpenRef.current ? "listening" : "idle");
       return true;
     }
 
     const mySeq = ++silentMicSeqRef.current;
     const controller = await startSilentMicListener({
       shouldPauseCapture: () =>
+        !isOnRef.current ||
         utteranceInFlightRef.current ||
-        statusRef.current === "speaking" ||
-        statusRef.current === "waking" ||
-        statusRef.current === "thinking",
+        isCuePlayingRef.current ||
+        Date.now() < cueGuardUntilRef.current,
+      isWakeMode: () => !micOpenRef.current,
+      isAiSpeaking: () =>
+        isOnRef.current &&
+        micOpenRef.current &&
+        !isCuePlayingRef.current &&
+        Date.now() >= cueGuardUntilRef.current &&
+        isAudioPlayingNow(),
+      onBargeIn: () => handleBargeIn(),
       onUtterance: (utterance) => processSilentUtterance(utterance),
+      onAudioLevel: (level, bands) => {
+        if (!isAudioPlayingNow() && statusRef.current !== "speaking") {
+          visualizerEnergyRef.current = {
+            level,
+            bands,
+            source: level > 0.025 ? "mic" : "idle",
+          };
+        }
+      },
       onPermissionDenied: () => {
         micBlockedRef.current = true;
         setIsListening(false);
@@ -1578,7 +2235,7 @@ export default function App() {
       },
     });
 
-    if (silentMicSeqRef.current !== mySeq) {
+    if (silentMicSeqRef.current !== mySeq || !isOnRef.current) {
       controller?.stop();
       return false;
     }
@@ -1590,26 +2247,23 @@ export default function App() {
 
     silentMicRef.current = controller;
     setIsListening(true);
-    if (isOnRef.current && (statusRef.current === "idle" || statusRef.current === "off")) {
-      setStatus("listening");
-    }
+    updateStatus(micOpenRef.current ? "listening" : "idle");
     return true;
-  }, [processSilentUtterance]);
+  }, [
+    handleBargeIn,
+    isAudioPlayingNow,
+    processSilentUtterance,
+    updateStatus,
+  ]);
 
   useEffect(() => {
     resumeUnlimitedListeningRef.current = () => {
-      const canListen =
-        alwaysOnMicRef.current || (isOnRef.current && unlimitedTalkRef.current);
-      if (!canListen || manualMicPausedRef.current || micBlockedRef.current) {
+      if (!isOnRef.current || manualMicPausedRef.current || micBlockedRef.current) {
         return;
       }
       if (silentMicRef.current?.isActive()) {
-        if (
-          isOnRef.current &&
-          !isPausedRef.current &&
-          (statusRef.current === "idle" || statusRef.current === "off")
-        ) {
-          setStatus("listening");
+        if (!isCuePlayingRef.current && statusRef.current !== "thinking") {
+          updateStatus(micOpenRef.current ? "listening" : "idle");
         }
         return;
       }
@@ -1618,240 +2272,29 @@ export default function App() {
       }
       micRestartTimerRef.current = window.setTimeout(() => {
         micRestartTimerRef.current = null;
-        const stillCanListen =
-          alwaysOnMicRef.current || (isOnRef.current && unlimitedTalkRef.current);
-        if (stillCanListen && !manualMicPausedRef.current && !micBlockedRef.current) {
+        if (isOnRef.current && !manualMicPausedRef.current && !micBlockedRef.current) {
           void startSilentListening();
         }
-      }, 80);
+      }, 60);
     };
-  }, [startSilentListening]);
+  }, [startSilentListening, updateStatus]);
 
-  // Always-on microphone: auto-arm silent listening on load / setting enable / first gesture
+  // Keep silent mic off when App is OFF; run quiet wake-word listener while App is ON
   useEffect(() => {
-    if (!alwaysOnMicEnabled) {
-      if (!isOnRef.current) {
-        stopListening();
-      }
+    if (!isOn) {
+      stopListening();
       return;
     }
-    let cancelled = false;
-    let detachGesture: (() => void) | null = null;
-    manualMicPausedRef.current = false;
-
     if (!silentMicRef.current?.isActive() && !micBlockedRef.current) {
-      void startSilentListening().then((started) => {
-        if (cancelled || started || micBlockedRef.current) return;
-        const armOnGesture = () => {
-          if (
-            alwaysOnMicRef.current &&
-            !manualMicPausedRef.current &&
-            !silentMicRef.current?.isActive()
-          ) {
-            micBlockedRef.current = false;
-            void startSilentListening();
-          }
-          detachGesture?.();
-        };
-        window.addEventListener("pointerdown", armOnGesture, { passive: true });
-        window.addEventListener("keydown", armOnGesture, { passive: true });
-        detachGesture = () => {
-          window.removeEventListener("pointerdown", armOnGesture);
-          window.removeEventListener("keydown", armOnGesture);
-          detachGesture = null;
-        };
-      });
+      void startSilentListening();
     }
-
-    return () => {
-      cancelled = true;
-      detachGesture?.();
-    };
-  }, [alwaysOnMicEnabled, startSilentListening, stopListening]);
+  }, [isOn, startSilentListening, stopListening]);
 
   useEffect(() => {
     return () => {
       stopListening();
     };
   }, [stopListening]);
-
-  const toggleMicFallbackRecorder = useCallback(async () => {
-    if (isRecordingFallback && mediaRecorderRef.current) {
-      if (fallbackVadTimerRef.current !== null) {
-        window.clearInterval(fallbackVadTimerRef.current);
-        fallbackVadTimerRef.current = null;
-      }
-      mediaRecorderRef.current.stop();
-      setIsRecordingFallback(false);
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      audioChunksRef.current = [];
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) audioChunksRef.current.push(e.data);
-      };
-
-      // Fast silence auto-commit (VAD) so Goutam's voice command triggers quickly without a second tap
-      let vadCtx: AudioContext | null = null;
-      try {
-        const Ctx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext?: typeof AudioContext })
-            .webkitAudioContext;
-        if (Ctx) {
-          vadCtx = new Ctx();
-          const src = vadCtx.createMediaStreamSource(stream);
-          const analyser = vadCtx.createAnalyser();
-          analyser.fftSize = 512;
-          src.connect(analyser);
-          const buf = new Float32Array(analyser.fftSize);
-          let speechHeard = false;
-          let lastSpeechAt = performance.now();
-          const startedAt = performance.now();
-
-          fallbackVadTimerRef.current = window.setInterval(() => {
-            if (recorder.state !== "recording") return;
-            analyser.getFloatTimeDomainData(buf);
-            let sumSq = 0;
-            for (let i = 0; i < buf.length; i++) sumSq += buf[i] * buf[i];
-            const rms = Math.sqrt(sumSq / buf.length);
-            const now = performance.now();
-            if (rms > 0.022) {
-              speechHeard = true;
-              lastSpeechAt = now;
-            } else if (speechHeard && now - lastSpeechAt > 580) {
-              if (fallbackVadTimerRef.current !== null) {
-                window.clearInterval(fallbackVadTimerRef.current);
-                fallbackVadTimerRef.current = null;
-              }
-              recorder.stop();
-              setIsRecordingFallback(false);
-            } else if (now - startedAt > 9000) {
-              if (fallbackVadTimerRef.current !== null) {
-                window.clearInterval(fallbackVadTimerRef.current);
-                fallbackVadTimerRef.current = null;
-              }
-              recorder.stop();
-              setIsRecordingFallback(false);
-            }
-          }, 60);
-        }
-      } catch {
-        // VAD optional
-      }
-
-      recorder.onstop = async () => {
-        if (fallbackVadTimerRef.current !== null) {
-          window.clearInterval(fallbackVadTimerRef.current);
-          fallbackVadTimerRef.current = null;
-        }
-        if (vadCtx) {
-          void vadCtx.close().catch(() => {
-            // ignore
-          });
-          vadCtx = null;
-        }
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
-        if (blob.size < 400) {
-          setStatus(isOnRef.current ? "idle" : "off");
-          return;
-        }
-
-        if (voiceLockEnabledRef.current && voiceProfileRef.current) {
-          const fp = await extractVoiceFingerprintFromBlob(blob);
-          if (fp) {
-            const cmp = compareVoiceprints(
-              fp,
-              voiceProfileRef.current,
-              voiceLockStrictnessRef.current || "balanced"
-            );
-            const pct = Math.round(cmp.score * 100);
-            if (!cmp.isMatch) {
-              showVoiceNotice(
-                "rejected",
-                `Other voice ignored (${pct}%) · Voice Lock active for Goutam`
-              );
-              setStatus(isOnRef.current ? "idle" : "off");
-              return;
-            }
-            showVoiceNotice("verified", `Voice verified · Goutam (${pct}%)`);
-          }
-        }
-
-        setStatus("thinking");
-        try {
-          const buffer = await blob.arrayBuffer();
-          const base64 = uint8ArrayToBase64(new Uint8Array(buffer));
-          const res = await fetch("/api/pee/transcribe", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ audioBase64: base64, mimeType: blob.type }),
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.error || "Transcription failed.");
-          if (data.text) {
-            await handleSendMessage(data.text);
-          } else {
-            setStatus(isOnRef.current ? "idle" : "off");
-          }
-        } catch (err) {
-          setErrorMsg(
-            err instanceof Error ? err.message : "Could not transcribe audio."
-          );
-          setStatus(isOnRef.current ? "idle" : "off");
-        }
-      };
-      mediaRecorderRef.current = recorder;
-      recorder.start();
-      setIsRecordingFallback(true);
-      setStatus("listening");
-    } catch {
-      setErrorMsg(
-        "Microphone permission is blocked. Enable mic access in browser settings or type below."
-      );
-    }
-  }, [handleSendMessage, isRecordingFallback, showVoiceNotice]);
-
-  const handleToggleMic = useCallback(async () => {
-    setErrorMsg(null);
-    micBlockedRef.current = false;
-    if (isPausedRef.current) {
-      resumeAssistantFromPause();
-      return;
-    }
-    if (!isOnRef.current) {
-      setIsOn(true);
-      isOnRef.current = true;
-    }
-    if (isListening || isRecordingFallback) {
-      manualMicPausedRef.current = true;
-      stopListening();
-      setStatus("idle");
-      return;
-    }
-    manualMicPausedRef.current = false;
-    const started = await startSilentListening();
-    if (!started) {
-      if (micBlockedRef.current) {
-        setErrorMsg(
-          "Microphone permission is blocked. Enable mic access in browser settings or type below."
-        );
-      } else {
-        await toggleMicFallbackRecorder();
-      }
-    }
-  }, [
-    isListening,
-    isRecordingFallback,
-    resumeAssistantFromPause,
-    startSilentListening,
-    stopListening,
-    toggleMicFallbackRecorder,
-  ]);
 
   const acquireBackgroundSession = useCallback(async () => {
     try {
@@ -1872,14 +2315,18 @@ export default function App() {
         album: "Background Voice Mode",
       });
       navigator.mediaSession.setActionHandler("play", () => {
-        resumeAssistantFromPause();
-        void startSilentListening();
+        if (isOnRef.current) {
+          openMicWithCue();
+          void startSilentListening();
+        }
       });
       navigator.mediaSession.setActionHandler("pause", () => {
-        haltAndPauseAssistant();
+        if (isOnRef.current) {
+          muteMicWithCue();
+        }
       });
     }
-  }, [haltAndPauseAssistant, resumeAssistantFromPause, startSilentListening]);
+  }, [muteMicWithCue, openMicWithCue, startSilentListening]);
 
   // Keep wake lock active across tab visibility switches during unlimited talking sessions
   useEffect(() => {
@@ -1907,125 +2354,65 @@ export default function App() {
   const handleTogglePower = useCallback(async () => {
     setErrorMsg(null);
 
-    if (isPausedRef.current) {
-      resumeAssistantFromPause();
-      return;
-    }
-
     if (isOn) {
       if (streamAbortRef.current) {
         streamAbortRef.current.abort();
         streamAbortRef.current = null;
       }
       isPausedRef.current = false;
-      manualMicPausedRef.current = !alwaysOnMicRef.current;
+      isCuePlayingRef.current = false;
+      utteranceInFlightRef.current = false;
       clearStreamingDraft();
+      micOpenRef.current = false;
+      setIsMicOpen(false);
       setIsOn(false);
       isOnRef.current = false;
-      setStatus("off");
+      updateStatus("off");
       stopSpeechOutput();
-      if (!alwaysOnMicRef.current) {
-        stopListening();
-      } else {
-        resumeUnlimitedListeningRef.current();
-      }
+      stopListening();
       await releaseBackgroundSession();
       return;
     }
 
+    // Turn App ON and start Mic immediately, waiting for "P mic on kar" once per session
     unlockAudio();
     stopSpeechOutput();
     clearStreamingDraft();
     isPausedRef.current = false;
+    isCuePlayingRef.current = false;
+    utteranceInFlightRef.current = false;
     manualMicPausedRef.current = false;
     micBlockedRef.current = false;
     if (streamAbortRef.current) {
       streamAbortRef.current.abort();
+      streamAbortRef.current = null;
     }
-    const abortController = new AbortController();
-    streamAbortRef.current = abortController;
 
+    micOpenRef.current = false;
+    setIsMicOpen(false);
     setIsOn(true);
     isOnRef.current = true;
-    setStatus("waking");
+    updateStatus("idle");
+
     void acquireBackgroundSession();
-
-    try {
-      const timezone =
-        Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
-      const res = await fetch("/api/pee/wake", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: abortController.signal,
-        body: JSON.stringify({ timezone, stream: true }),
-      });
-      if (!res.ok) {
-        const errData = (await res.json()) as { error?: string };
-        throw new Error(errData.error || "Could not wake P.I.");
-      }
-
-      let wakeText = "";
-      let startedPcmStream = false;
-      await readNdjsonStream(res, {
-        onAudioBatch: (chunks) => {
-          enqueuePcmChunks(chunks);
-          if (!startedPcmStream) {
-            startedPcmStream = true;
-            setStatus("speaking");
-          }
-        },
-        onEvent: async (ev) => {
-          if (ev.type === "error") {
-            throw new Error(String(ev.error || "Could not wake P.I."));
-          }
-          if (ev.type === "reply" || ev.type === "single") {
-            const msg = ev.message as ChatMessage;
-            wakeText = msg.text;
-            setMessages((prev) => [...prev, msg]);
-          }
-          if (ev.type === "audio_done") {
-            finishPcmStream(ev.ttsWarning as string | null | undefined);
-          }
-          if (ev.type === "audio" || ev.type === "single") {
-            await playMaleAudio(
-              wakeText,
-              ev.audioBase64 as string | null | undefined,
-              ev.audioMimeType as string | null | undefined,
-              ev.emotion as VoiceEmotion | undefined,
-              {
-                allowFetch: false,
-                warningMessage: ev.ttsWarning as string | null | undefined,
-              }
-            );
-          }
-        },
-      });
-
-      if (isOnRef.current && (settings.unlimitedTalk ?? settings.continuousListen ?? true)) {
-        resumeUnlimitedListeningRef.current();
-      }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
-        return;
-      }
-      const msg = err instanceof Error ? err.message : "Failed to wake P.I.";
-      setErrorMsg(msg);
-      setStatus("idle");
+    if (!isSlowNetworkRef.current) {
+      void preloadVoiceCues();
+    }
+    const started = await startSilentListening();
+    if (!started && micBlockedRef.current) {
+      setErrorMsg("Microphone permission is blocked. Enable mic access in browser settings so App & Mic can turn on together.");
     }
   }, [
     acquireBackgroundSession,
     clearStreamingDraft,
-    enqueuePcmChunks,
-    finishPcmStream,
     isOn,
-    playMaleAudio,
-    readNdjsonStream,
+    preloadVoiceCues,
     releaseBackgroundSession,
-    settings.continuousListen,
-    settings.unlimitedTalk,
+    startSilentListening,
     stopListening,
     stopSpeechOutput,
     unlockAudio,
+    updateStatus,
   ]);
 
   const handleReplayVoice = useCallback(
@@ -2104,8 +2491,41 @@ export default function App() {
     }
   }, []);
 
+  const handleAddCustomCricketRule = useCallback(
+    async (payload: { title: string; category: string; details: string }) => {
+      const res = await fetch("/api/pee/cricket-rules", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.customCricketRules)) {
+          setCustomCricketRules(data.customCricketRules);
+        }
+      }
+    },
+    []
+  );
+
+  const handleDeleteCustomCricketRule = useCallback(async (id: string) => {
+    const res = await fetch(`/api/pee/cricket-rules/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.customCricketRules)) {
+        setCustomCricketRules(data.customCricketRules);
+      }
+    }
+  }, []);
+
   return (
-    <div className="min-h-dvh flex flex-col bg-[var(--hud-bg)] text-[#F0F3F8] transition-colors duration-500">
+    <div className="relative min-h-dvh flex flex-col bg-[var(--hud-bg)] text-[#F0F3F8] transition-colors duration-500">
+      <EdgeRgbVisualizer
+        isOn={isOn}
+        isLowPowerActive={isLowPowerActive}
+        energyRef={visualizerEnergyRef}
+      />
+
       <header className="sticky top-0 z-30 bg-[var(--hud-header)] backdrop-blur-md border-b border-white/8 transition-colors duration-500">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
           <a
@@ -2114,14 +2534,21 @@ export default function App() {
               e.preventDefault();
               setActiveTab("assistant");
             }}
-            className="flex items-baseline gap-2 whitespace-nowrap shrink-0"
+            className="flex items-center gap-2.5 whitespace-nowrap shrink-0"
           >
-            <span className="font-display text-xl font-bold tracking-tight text-white">
-              P.I
-            </span>
-            <span className="hidden sm:inline text-xs text-slate-400">
-              Personal Intelligence · "P"
-            </span>
+            <img
+              src="/assets/aistudio/file_000000005c3c8211b29a482b44fe5cc5_9bf867b7.png"
+              alt="P.I Logo"
+              className="w-9 h-9 rounded-full object-cover ring-1 ring-emerald-400/35 shadow-sm shrink-0"
+            />
+            <div className="flex items-baseline gap-2">
+              <span className="font-display text-xl font-bold tracking-tight text-white">
+                P.I
+              </span>
+              <span className="hidden sm:inline text-xs text-slate-400">
+                Personal Intelligence · &quot;P&quot;
+              </span>
+            </div>
           </a>
 
           <nav
@@ -2156,10 +2583,11 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 md:pb-10">
+      <main className="relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 md:pb-10">
         {activeTab === "assistant" && (
           <AssistantView
             isOn={isOn}
+            isMicOpen={isMicOpen}
             status={status}
             messages={messages}
             streamingMessage={streamingMessage}
@@ -2167,8 +2595,9 @@ export default function App() {
             hudPhase={hudPhase}
             wakeLockActive={wakeLockActive}
             isListening={isListening}
-            isRecordingFallback={isRecordingFallback}
             isLowPowerActive={isLowPowerActive}
+            isSlowNetwork={isSlowNetwork}
+            heardHint={heardHint}
             batteryLevel={batteryLevel}
             isCharging={isCharging}
             errorMsg={errorMsg}
@@ -2178,15 +2607,12 @@ export default function App() {
             uploadedScreen={uploadedScreen}
             onTogglePower={handleTogglePower}
             onSendMessage={handleSendMessage}
-            onToggleMic={handleToggleMic}
             onReplayVoice={handleReplayVoice}
             onToggleScreenShare={handleToggleScreenShare}
             onSelectScreenImage={handleSelectScreenImage}
             onClearUploadedScreen={handleClearUploadedScreen}
             onUpdateSettings={handleUpdateSettings}
             onOpenQrScanner={() => setIsQrScannerOpen(true)}
-            voiceNotice={voiceNotice}
-            onOpenVoiceLockSetup={() => setActiveTab("settings")}
             attachedDocument={attachedDocument}
             attachedWebpageUrl={attachedWebpageUrl}
             onSelectDocumentFile={handleSelectDocumentFile}
@@ -2207,6 +2633,20 @@ export default function App() {
           <PhoneAppsHub
             actionLogs={actionLogs}
             onTriggerApp={handleTriggerApp}
+          />
+        )}
+
+        {activeTab === "cricket" && (
+          <CricketRulesHub
+            language={settings.language}
+            customRules={customCricketRules}
+            onAddCustomRule={handleAddCustomCricketRule}
+            onDeleteCustomRule={handleDeleteCustomCricketRule}
+            onPlayVoice={(text) => handleReplayVoice(text, "warm")}
+            onAskPi={(prompt) => {
+              setActiveTab("assistant");
+              void handleSendMessage(prompt);
+            }}
           />
         )}
 
@@ -2238,7 +2678,7 @@ export default function App() {
         aria-label="Mobile navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--hud-header)] backdrop-blur-md border-t border-white/8 transition-colors duration-500"
       >
-        <div className="grid grid-cols-5 items-center h-16 pb-safe">
+        <div className="grid grid-cols-6 items-center h-16 pb-safe">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;

@@ -1,6 +1,6 @@
 export type MaleVoiceName = "Fenrir" | "Puck" | "Charon";
 
-export type AppTab = "assistant" | "memory" | "apps" | "settings" | "android";
+export type AppTab = "assistant" | "memory" | "apps" | "cricket" | "settings" | "android";
 
 export type PeeStatus = "off" | "waking" | "listening" | "thinking" | "speaking" | "idle" | "paused";
 
@@ -18,6 +18,14 @@ export interface MemoryItem {
   id: string;
   fact: string;
   category: MemoryCategory;
+  createdAt: string;
+}
+
+export interface CustomCricketRule {
+  id: string;
+  title: string;
+  category: string;
+  details: string;
   createdAt: string;
 }
 
@@ -54,17 +62,6 @@ export type HudPaletteMode = "auto" | "morning" | "day" | "sunset" | "night" | "
 export type HudPalettePhase = "morning" | "day" | "sunset" | "night" | "fixed";
 
 export type LowPowerMode = "auto" | "on" | "off";
-
-export type VoiceLockStrictness = "fast" | "balanced" | "strict";
-
-export interface VoiceProfile {
-  pitchHz: number;
-  centroidHz: number;
-  zcr: number;
-  spectralBands: number[];
-  sampleCount: number;
-  enrolledAt: string;
-}
 
 export interface IncomingNotificationMeta {
   sender: string;
@@ -124,16 +121,13 @@ export interface PeeSettings {
   alwaysOnMic?: boolean;
   unlimitedTalk?: boolean;
   lowPowerMode?: LowPowerMode;
-  language: "hi" | "en";
+  language: "hi" | "en" | "or";
   ttsProvider: "gemini" | "elevenlabs";
   voiceEmotion: VoiceEmotionMode;
   hudPaletteMode: HudPaletteMode;
   announceIncomingMsgs: boolean;
   autoReplyEnabled?: boolean;
   timezone?: string;
-  voiceLockEnabled?: boolean;
-  voiceLockStrictness?: VoiceLockStrictness;
-  voiceProfile?: VoiceProfile | null;
 }
 
 export interface PeeStateResponse {
@@ -141,5 +135,6 @@ export interface PeeStateResponse {
   messages: ChatMessage[];
   actionLogs: PhoneAction[];
   settings: PeeSettings;
+  customCricketRules?: CustomCricketRule[];
   elevenLabsAvailable?: boolean;
 }

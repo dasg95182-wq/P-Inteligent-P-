@@ -90,12 +90,10 @@
     "language": "hi",
     "ttsProvider": "gemini",
     "voiceEmotion": "auto",
-    "hudPaletteMode": "sunset",
+    "hudPaletteMode": "auto",
     "announceIncomingMsgs": true,
     "autoReplyEnabled": false,
-    "timezone": "Asia/Kolkata",
-    "voiceLockEnabled": false,
-    "voiceLockStrictness": "balanced",
-    "voiceProfile": null
-  }
+    "timezone": "Asia/Kolkata"
+  },
+  "customCricketRules": []
 }

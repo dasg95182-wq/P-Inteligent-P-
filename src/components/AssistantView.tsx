@@ -1,7 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
 import {
-  Mic,
-  MicOff,
   Send,
   Volume2,
   BookmarkCheck,
@@ -42,6 +40,7 @@ import type {
 
 interface AssistantViewProps {
   isOn: boolean;
+  isMicOpen: boolean;
   status: PeeStatus;
   messages: ChatMessage[];
   streamingMessage: ChatMessage | null;
@@ -49,8 +48,9 @@ interface AssistantViewProps {
   hudPhase: HudPalettePhase;
   wakeLockActive: boolean;
   isListening: boolean;
-  isRecordingFallback: boolean;
   isLowPowerActive: boolean;
+  isSlowNetwork?: boolean;
+  heardHint?: string | null;
   batteryLevel: number | null;
   isCharging: boolean;
   errorMsg: string | null;
@@ -64,15 +64,12 @@ interface AssistantViewProps {
   } | null;
   onTogglePower: () => void;
   onSendMessage: (text: string) => Promise<void>;
-  onToggleMic: () => void;
   onReplayVoice: (text: string, emotion?: VoiceEmotion) => void;
   onToggleScreenShare: () => Promise<void>;
   onSelectScreenImage: (file: File) => void;
   onClearUploadedScreen: () => void;
   onUpdateSettings: (patch: Partial<PeeSettings>) => Promise<void>;
   onOpenQrScanner: () => void;
-  voiceNotice?: { kind: "verified" | "rejected"; text: string } | null;
-  onOpenVoiceLockSetup?: () => void;
   attachedDocument?: { name: string; text: string } | null;
   attachedWebpageUrl?: string | null;
   onSelectDocumentFile?: (file: File) => void;
@@ -92,6 +89,13 @@ const QUICK_PROMPTS_EN = [
   "Remember my bike keys are on the study desk",
   "Open Spotify and play lo-fi beats",
   "Argue with me about pineapple on pizza",
+];
+
+const QUICK_PROMPTS_OR = [
+  "P, ମୋ ସ୍କ୍ରିନ୍ ଦେଖି ଏବେର ସମୟ, ଦିନ, ତାରିଖ, ମାସ ଏବଂ ବର୍ଷ କୁହ",
+  "P, ମୋ ବାଇକ୍ ଚାବି ଷ୍ଟଡି ଟେବୁଲରେ ଅଛି, ମନେ ରଖ",
+  "Spotify ଖୋଲ ଆଉ ଚିଲ୍ ଗୀତ ବଜାଅ",
+  "ଚା ବନାମ କଫି ଉପରେ ମୋ ସହିତ ମଜାଳିଆ ଯୁକ୍ତି କର",
 ];
 
 function getActionIcon(kind: SuggestedActionKind) {
@@ -119,9 +123,10 @@ function getActionIcon(kind: SuggestedActionKind) {
 
 function deriveFallbackSuggestedActions(
   messages: ChatMessage[],
-  language: "hi" | "en"
+  language: "hi" | "en" | "or"
 ): SuggestedAction[] {
-  const isHindi = language !== "en";
+  const isHindi = language === "hi";
+  const isOdia = language === "or";
   const lastThree = messages.slice(-3);
   const combined = lastThree.map((m) => m.text).join(" ");
   const lastPee = [...messages].reverse().find((m) => m.role === "pee");
@@ -136,14 +141,16 @@ function deriveFallbackSuggestedActions(
     results.push(item);
   };
 
-  if (sender || /राहुल|rahul|अमन|aman|प्रिया|priya|whatsapp|मैसेज|message|reply|इंतज़ार/i.test(combined)) {
+  if (sender || /राहुल|rahul|अमन|aman|प्रिया|priya|whatsapp|मैसेज|message|reply|इंतज़ार|ମେସେଜ୍/i.test(combined)) {
     const contact = sender || (/राहुल|rahul/i.test(combined) ? "Rahul" : undefined);
     add({
       id: "fb-auto-reply",
       kind: "auto_reply",
       label: contact ? `Auto Reply · ${contact}` : "Auto Reply",
       sublabel: appName,
-      prompt: isHindi
+      prompt: isOdia
+        ? `P, ଆମ ଶେଷ କଥାବାର୍ତ୍ତା ଅନୁଯାୟୀ ${contact ? `${contact} କୁ ` : ""}${appName} ରେ ଗୋଟିଏ ସ୍ମାର୍ଟ auto-reply ପ୍ରସ୍ତୁତ କରି ପଠାଅ।`
+        : isHindi
         ? `P, हमारी आखिरी बातचीत के हिसाब से ${contact ? `${contact} को ` : ""}${appName} पर एक स्मार्ट auto-reply तैयार करके भेजो।`
         : `P, draft and send an automatic reply${contact ? ` to ${contact}` : ""} on ${appName} based on our last conversation.`,
     });
@@ -152,31 +159,37 @@ function deriveFallbackSuggestedActions(
       kind: "send_message",
       label: contact ? `Send Message · ${contact}` : "Send Message",
       sublabel: appName,
-      prompt: isHindi
+      prompt: isOdia
+        ? `P, ${contact ? `${contact} କୁ ` : ""}${appName} ରେ ମେସେଜ୍ ପଠାଅ।`
+        : isHindi
         ? `P, ${contact ? `${contact} को ` : ""}${appName} पर मैसेज भेजो।`
         : `P, send a message${contact ? ` to ${contact}` : ""} on ${appName}.`,
     });
   }
 
-  if (/meeting|schedule|calendar|plan|chai|coffee|मीटिंग|प्लान|चाय|कॉफी|कल|शाम/i.test(combined)) {
+  if (/meeting|schedule|calendar|plan|chai|coffee|मीटिंग|प्लान|चाय|कॉफी|कल|शाम|ମିଟିଂ|କାଲି|ସନ୍ଧ୍ୟା/i.test(combined)) {
     add({
       id: "fb-schedule",
       kind: "schedule_meeting",
       label: "Schedule Meeting",
       sublabel: "Calendar",
-      prompt: isHindi
+      prompt: isOdia
+        ? "P, ଆମ ଶେଷ କଥାବାର୍ତ୍ତା ଅନୁଯାୟୀ Google Calendar ରେ ମିଟିଂ ଶେଡ୍ୟୁଲ୍ କର।"
+        : isHindi
         ? "P, हमारी पिछली बातचीत के हिसाब से Google Calendar में मीटिंग शेड्यूल करो।"
         : "P, schedule a meeting on Google Calendar based on our last conversation.",
     });
   }
 
-  if (/alarm|wake|sleep|bed|morning|नींद|सुबह|अलार्म|बिस्तर/i.test(combined)) {
+  if (/alarm|wake|sleep|bed|morning|नींद|सुबह|अलार्म|बिस्तर|ଆଲାର୍ମ|ସକାଳ/i.test(combined)) {
     add({
       id: "fb-alarm",
       kind: "set_alarm",
       label: "Set Alarm",
       sublabel: "Clock",
-      prompt: isHindi
+      prompt: isOdia
+        ? "P, ମୋ ପାଇଁ ଗୋଟିଏ ଆଲାର୍ମ ସେଟ୍ କରିଦିଅ।"
+        : isHindi
         ? "P, मेरे लिए एक अलार्म सेट कर दो।"
         : "P, set an alarm for me.",
     });
@@ -188,7 +201,9 @@ function deriveFallbackSuggestedActions(
       kind: "schedule_meeting",
       label: "Schedule Meeting",
       sublabel: "Calendar",
-      prompt: isHindi
+      prompt: isOdia
+        ? "P, ମୋ ପରବର୍ତ୍ତୀ ମିଟିଂ Google Calendar ରେ ଶେଡ୍ୟୁଲ୍ କର।"
+        : isHindi
         ? "P, मेरी अगली मीटिंग Google Calendar में शेड्यूल करो।"
         : "P, schedule a meeting on Google Calendar.",
     });
@@ -197,7 +212,9 @@ function deriveFallbackSuggestedActions(
       kind: "send_message",
       label: "Send Message",
       sublabel: "WhatsApp",
-      prompt: isHindi
+      prompt: isOdia
+        ? "P, WhatsApp ରେ ମେସେଜ୍ ପଠାଇବାରେ ସାହାଯ୍ୟ କର।"
+        : isHindi
         ? "P, WhatsApp पर एक मैसेज भेजने में मदद करो।"
         : "P, help me send a message on WhatsApp.",
     });
@@ -206,7 +223,9 @@ function deriveFallbackSuggestedActions(
       kind: "auto_reply",
       label: "Auto Reply",
       sublabel: "Smart Draft",
-      prompt: isHindi
+      prompt: isOdia
+        ? "P, ଶେଷ କଥାବାର୍ତ୍ତା ଅନୁଯାୟୀ ତୁରନ୍ତ ଗୋଟିଏ ସ୍ମାର୍ଟ auto-reply ପଠାଅ।"
+        : isHindi
         ? "P, आखिरी बातचीत के हिसाब से तुरंत एक स्मार्ट auto-reply भेजो।"
         : "P, draft and send a smart auto-reply based on the last conversation.",
     });
@@ -417,6 +436,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
 
 export function AssistantView({
   isOn,
+  isMicOpen,
   status,
   messages,
   streamingMessage,
@@ -424,8 +444,9 @@ export function AssistantView({
   hudPhase,
   wakeLockActive,
   isListening,
-  isRecordingFallback,
   isLowPowerActive,
+  isSlowNetwork = false,
+  heardHint = null,
   batteryLevel,
   isCharging,
   errorMsg,
@@ -435,15 +456,12 @@ export function AssistantView({
   uploadedScreen,
   onTogglePower,
   onSendMessage,
-  onToggleMic,
   onReplayVoice,
   onToggleScreenShare,
   onSelectScreenImage,
   onClearUploadedScreen,
   onUpdateSettings,
   onOpenQrScanner,
-  voiceNotice = null,
-  onOpenVoiceLockSetup,
   attachedDocument = null,
   attachedWebpageUrl = null,
   onSelectDocumentFile,
@@ -475,7 +493,9 @@ export function AssistantView({
     if (!inputText.trim() && !hasAttached) return;
     const text =
       inputText.trim() ||
-      (settings.language === "hi"
+      (settings.language === "or"
+        ? "ଏହାକୁ ପଢ଼ି ଏହାର ମୁଖ୍ୟ କଥା ସରଳ ଭାଷାରେ କୁହ।"
+        : settings.language === "hi"
         ? "इसे पढ़कर मुख्य बातें सरल भाषा में बताओ।"
         : "Read this and summarize the key points clearly.");
     setInputText("");
@@ -505,44 +525,23 @@ export function AssistantView({
     return deriveFallbackSuggestedActions(messages, settings.language);
   }, [messages, settings.language]);
 
-  const unlimitedTalkEnabled =
-    settings.unlimitedTalk ?? settings.continuousListen ?? true;
-  const alwaysOnMicEnabled = settings.alwaysOnMic ?? true;
-  const voiceLockActive = Boolean(settings.voiceLockEnabled && settings.voiceProfile);
-
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       <section className="lg:col-span-5 space-y-4">
         <VoiceOrb
           isOn={isOn}
+          isMicOpen={isMicOpen}
           status={status}
           voiceName={settings.voiceName}
           wakeLockActive={wakeLockActive}
-          isListening={isListening || isRecordingFallback}
-          alwaysOnMic={alwaysOnMicEnabled}
-          unlimitedTalk={unlimitedTalkEnabled}
+          isListening={isListening}
           isLowPowerActive={isLowPowerActive}
+          isSlowNetwork={isSlowNetwork}
+          heardHint={heardHint}
           batteryLevel={batteryLevel}
           isCharging={isCharging}
-          voiceLockActive={voiceLockActive}
-          voiceNotice={voiceNotice}
           onTogglePower={onTogglePower}
         />
-
-        {!settings.voiceProfile && onOpenVoiceLockSetup && (
-          <div className="px-4 py-2.5 rounded-2xl bg-[var(--hud-surface)] border border-white/8 flex items-center justify-between gap-3">
-            <p className="text-xs text-slate-300">
-              Want P.I to recognize <strong className="text-white font-medium">only your voice</strong> quickly?
-            </p>
-            <button
-              type="button"
-              onClick={onOpenVoiceLockSetup}
-              className="min-h-[32px] px-3 py-1 rounded-lg bg-[var(--hud-accent)] hover:bg-[var(--hud-accent-hover)] text-white text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Enroll Voice
-            </button>
-          </div>
-        )}
 
         <div className="p-4 sm:p-5 rounded-2xl bg-[var(--hud-surface)] border border-white/8 space-y-3 transition-colors duration-500">
           <div className="flex items-center justify-between gap-3">
@@ -739,10 +738,19 @@ export function AssistantView({
 
         <div className="p-4 rounded-2xl bg-[var(--hud-surface)] border border-white/8 space-y-2.5 transition-colors duration-500">
           <p className="text-xs text-slate-400">
-            {settings.language === "hi" ? "P.I (P) से ये बोलकर देखें" : "Try asking P.I (P)"}
+            {settings.language === "or"
+              ? "P.I (P) କୁ ଏହା କହି ଦେଖନ୍ତୁ"
+              : settings.language === "hi"
+              ? "P.I (P) से ये बोलकर देखें"
+              : "Try asking P.I (P)"}
           </p>
           <div className="flex flex-col gap-2">
-            {(settings.language === "hi" ? QUICK_PROMPTS_HI : QUICK_PROMPTS_EN).map((prompt) => (
+            {(settings.language === "or"
+              ? QUICK_PROMPTS_OR
+              : settings.language === "hi"
+              ? QUICK_PROMPTS_HI
+              : QUICK_PROMPTS_EN
+            ).map((prompt) => (
               <button
                 key={prompt}
                 type="button"
@@ -758,16 +766,23 @@ export function AssistantView({
       </section>
 
       <section className="lg:col-span-7 flex flex-col rounded-3xl bg-[var(--hud-surface)] border border-white/8 overflow-hidden min-h-[460px] lg:h-[640px] transition-colors duration-500">
-        <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between">
-          <div>
-            <h1 className="font-display text-lg font-semibold text-white">
-              P.I — Personal Intelligence
-            </h1>
-            <p className="text-xs text-slate-400">
-              For Goutam · Call him "P" · Screen-aware & 2-day memory
-            </p>
+        <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src="/assets/aistudio/file_000000005c3c8211b29a482b44fe5cc5_9bf867b7.png"
+              alt="P.I Logo"
+              className="w-10 h-10 rounded-full object-cover ring-1 ring-emerald-400/35 shrink-0"
+            />
+            <div className="min-w-0">
+              <h1 className="font-display text-lg font-semibold text-white truncate">
+                P.I — Personal Intelligence
+              </h1>
+              <p className="text-xs text-slate-400 truncate">
+                For Goutam · Call him &quot;P&quot; · Screen-aware &amp; 2-day memory
+              </p>
+            </div>
           </div>
-          <span className="text-xs text-slate-400 font-mono-tabular">
+          <span className="text-xs text-slate-400 font-mono-tabular shrink-0">
             48h · {messages.length} msgs
           </span>
         </div>
@@ -784,11 +799,16 @@ export function AssistantView({
         <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
           {messages.length === 0 && !streamingMessage ? (
             <div className="h-full flex flex-col items-center justify-center text-center py-12 px-4">
+              <img
+                src="/assets/aistudio/file_000000005c3c8211b29a482b44fe5cc5_9bf867b7.png"
+                alt="P.I Personal Intelligence Logo"
+                className="w-20 h-20 rounded-full object-cover ring-2 ring-emerald-400/40 shadow-lg mb-4"
+              />
               <p className="font-display text-xl font-semibold text-white">
                 Hey Goutam, P.I is on standby
               </p>
               <p className="mt-2 text-sm text-slate-400 max-w-md leading-relaxed">
-                Tap <strong className="text-slate-200 font-medium">Turn On</strong> to wake P up with a greeting, share your screen, or type below.
+                Tap <strong className="text-slate-200 font-medium">Turn On</strong> to start App &amp; Mic together. Then say <strong className="text-slate-200 font-medium">&quot;P mic on kar&quot;</strong> once at the start—after that P listens and replies continuously.
               </p>
             </div>
           ) : (
@@ -901,7 +921,9 @@ export function AssistantView({
                 icon: BellPlus,
                 onClick: () =>
                   void onSendMessage(
-                    settings.language === "hi"
+                    settings.language === "or"
+                      ? "P, ମୋ ପାଇଁ ଗୋଟିଏ ରିମାଇଣ୍ଡର ସେଟ୍ କର।"
+                      : settings.language === "hi"
                       ? "P, मेरे लिए एक रिमाइंडर सेट करो।"
                       : "P, set a reminder for me."
                   ),
@@ -912,7 +934,9 @@ export function AssistantView({
                 icon: CalendarClock,
                 onClick: () =>
                   void onSendMessage(
-                    settings.language === "hi"
+                    settings.language === "or"
+                      ? "P, ଆଜି ଆଉ କାଲିର ମୋ ଶେଡ୍ୟୁଲ୍ ଆଉ ମିଟିଂ ଚେକ୍ କରି କୁହ।"
+                      : settings.language === "hi"
                       ? "P, आज और कल का मेरा शेड्यूल और मीटिंग्स चेक करके बताओ।"
                       : "P, check my schedule and upcoming meetings."
                   ),
@@ -923,7 +947,9 @@ export function AssistantView({
                 icon: Sparkles,
                 onClick: () =>
                   void onSendMessage(
-                    settings.language === "hi"
+                    settings.language === "or"
+                      ? "P, ଆଜିର ସମ୍ପୂର୍ଣ୍ଣ କଥାବାର୍ତ୍ତା ଆଉ ମୋ ଦିନର ଗୋଟିଏ ଛୋଟ ସାରାଂଶ କୁହ।"
+                      : settings.language === "hi"
                       ? "P, आज की पूरी बातचीत और मेरे दिन की एक छोटी समरी बताओ।"
                       : "P, summarize my day and recent tasks so far."
                   ),
@@ -956,41 +982,16 @@ export function AssistantView({
           onSubmit={handleSubmit}
           className="p-3 sm:p-4 border-t border-white/8 bg-[var(--hud-input)] flex items-center gap-2 transition-colors duration-500"
         >
-          <button
-            type="button"
-            onClick={onToggleMic}
-            aria-label={
-              isListening || isRecordingFallback
-                ? "Stop listening"
-                : "Start voice command"
-            }
-            className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
-              isListening || isRecordingFallback
-                ? "bg-rose-600 hover:bg-rose-500 text-white"
-                : "bg-[var(--hud-surface-alt)] hover:brightness-110 text-slate-200 border border-white/10"
-            }`}
-          >
-            {isListening || isRecordingFallback ? (
-              <MicOff className="w-5 h-5" />
-            ) : (
-              <Mic className="w-5 h-5" />
-            )}
-          </button>
-
           <input
             type="text"
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
             placeholder={
-              status === "paused"
-                ? "Paused · Say 'resume' or type to continue..."
-                : isListening
-                ? voiceLockActive
-                  ? "Listening ONLY for Goutam's voice (say 'shush' to pause)..."
-                  : "Listening to Goutam (say 'shush' or 'quiet' to pause)..."
-                : isRecordingFallback
-                ? "Recording voice... auto-sends on silence or tap mic"
-                : "Ask P anything, Goutam..."
+              !isOn
+                ? "App & Mic off · Tap Turn On button or type below..."
+                : isMicOpen
+                ? 'P Active · Boliye (band karne ke liye "mute" bolein)...'
+                : 'Mic On · Shuru karne ke liye "P mic on kar" bolein...'
             }
             className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-[var(--hud-surface-alt)] border border-white/10 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[var(--hud-accent-text)]"
           />
