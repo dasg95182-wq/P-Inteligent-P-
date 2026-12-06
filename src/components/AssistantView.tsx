@@ -50,6 +50,7 @@ interface AssistantViewProps {
   isListening: boolean;
   isLowPowerActive: boolean;
   isSlowNetwork?: boolean;
+  activeTtsEngine?: "gemini" | "device_tts" | "elevenlabs";
   heardHint?: string | null;
   batteryLevel: number | null;
   isCharging: boolean;
@@ -446,6 +447,7 @@ export function AssistantView({
   isListening,
   isLowPowerActive,
   isSlowNetwork = false,
+  activeTtsEngine = "gemini",
   heardHint = null,
   batteryLevel,
   isCharging,
@@ -537,6 +539,7 @@ export function AssistantView({
           isListening={isListening}
           isLowPowerActive={isLowPowerActive}
           isSlowNetwork={isSlowNetwork}
+          activeTtsEngine={activeTtsEngine}
           heardHint={heardHint}
           batteryLevel={batteryLevel}
           isCharging={isCharging}

@@ -10,6 +10,7 @@ interface VoiceOrbProps {
   isListening: boolean;
   isLowPowerActive: boolean;
   isSlowNetwork?: boolean;
+  activeTtsEngine?: "gemini" | "device_tts" | "elevenlabs";
   heardHint?: string | null;
   batteryLevel: number | null;
   isCharging: boolean;
@@ -25,6 +26,7 @@ export function VoiceOrb({
   isListening,
   isLowPowerActive,
   isSlowNetwork = false,
+  activeTtsEngine = "gemini",
   heardHint = null,
   batteryLevel,
   isCharging,
@@ -42,7 +44,9 @@ export function VoiceOrb({
         : 'App On · Starting mic — say "P mic on kar" to activate P';
     }
     if (status === "speaking") {
-      return `Speaking · ${voiceName} voice (Interrupt anytime or say "mute")`;
+      return activeTtsEngine === "device_tts"
+        ? 'Speaking · Phone TTS voice (Interrupt anytime or say "mute")'
+        : `Speaking · ${voiceName} Gemini voice (Interrupt anytime or say "mute")`;
     }
     if (status === "thinking") {
       return "Thinking · P is answering...";
@@ -121,7 +125,11 @@ export function VoiceOrb({
       )}
 
       <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-xs text-slate-400">
-        <span>Male voice: {voiceName}</span>
+        <span>
+          {activeTtsEngine === "device_tts"
+            ? "Phone TTS (Gemini quota fallback)"
+            : `Gemini TTS · ${voiceName}`}
+        </span>
         <span aria-hidden="true">·</span>
         <span>{wakeLockActive ? "Background lock active" : "Background ready"}</span>
         {isOn && (

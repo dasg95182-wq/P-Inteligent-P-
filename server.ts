@@ -1460,8 +1460,8 @@ const chatModelCooldownUntil = new Map<string, number>();
 function getOrderedChatCandidates(preferLiteFast: boolean) {
   const ordered = preferLiteFast
     ? ([
-        { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.LOW },
         { model: "gemini-3.1-flash-lite", thinkingLevel: ThinkingLevel.MINIMAL },
+        { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.LOW },
       ] as const)
     : ([
         { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.LOW },
@@ -1503,7 +1503,11 @@ function recordChatModelFailure(model: string, msg: string, err?: unknown): bool
     msg.includes("503") ||
     msg.includes("UNAVAILABLE");
   if (isQuotaOrUnavailable) {
-    chatModelCooldownUntil.set(model, Date.now() + 60_000);
+    const isDailyCap = /RequestsPerDay|PerDay|retry in\s+\d+h/i.test(msg);
+    const delayMs = isDailyCap
+      ? Math.max(parseRetryDelayMs(err ?? msg), 30 * 60_000)
+      : Math.max(parseRetryDelayMs(err ?? msg, 60_000), 60_000);
+    chatModelCooldownUntil.set(model, Date.now() + delayMs);
     return true;
   }
   return false;
@@ -1525,8 +1529,8 @@ async function generateChatResponse(
       return await withRetry(() => {
         const controller = new AbortController();
         const timer = setTimeout(() => {
-          controller.abort(new Error(`TIMEOUT: ${model} exceeded 7000ms`));
-        }, 7000);
+          controller.abort(new Error(`TIMEOUT: ${model} exceeded 9500ms`));
+        }, 9500);
         return ai.models
           .generateContent({
             model,
@@ -1570,11 +1574,11 @@ async function generateChatResponseStream(
     const controller = new AbortController();
     let gotFirstChunk = false;
     const firstChunkTimeoutMs = params.lowBandwidth
-      ? 9000
+      ? 11000
       : params.preferLiteFast
-      ? 4500
-      : 7500;
-    const totalTimeoutMs = params.lowBandwidth ? 20000 : 15000;
+      ? 7000
+      : 9000;
+    const totalTimeoutMs = params.lowBandwidth ? 22000 : 18000;
     const firstChunkTimer = setTimeout(() => {
       if (!gotFirstChunk) {
         controller.abort(new Error(`TIMEOUT: ${model} first chunk exceeded ${firstChunkTimeoutMs}ms`));
@@ -1668,17 +1672,26 @@ function isQuotaError(err: unknown): boolean {
   );
 }
 
-function parseRetryDelayMs(err: unknown): number {
+function parseRetryDelayMs(err: unknown, fallbackMs = 5 * 60_000): number {
   const raw = err instanceof Error ? err.message : String(err);
-  const match = raw.match(/retryDelay["']?\s*:\s*["']?(\d+)s/i) || raw.match(/retry in\s+(\d+)m/i);
-  if (match) {
-    const val = Number(match[1]);
-    if (Number.isFinite(val) && val > 0) {
-      const ms = raw.includes("retryDelay") ? val * 1000 : val * 60 * 1000;
-      return Math.min(Math.max(ms, 60_000), 15 * 60_000);
+  const hmsMatch = raw.match(/retry in\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i);
+  if (hmsMatch && (hmsMatch[1] || hmsMatch[2] || hmsMatch[3])) {
+    const hours = Number(hmsMatch[1] || 0);
+    const mins = Number(hmsMatch[2] || 0);
+    const secs = Number(hmsMatch[3] || 0);
+    const ms = ((hours * 3600) + (mins * 60) + secs) * 1000;
+    if (Number.isFinite(ms) && ms > 0) {
+      return Math.min(Math.max(ms, 60_000), 6 * 60 * 60_000);
     }
   }
-  return 5 * 60_000;
+  const jsonDelayMatch = raw.match(/retryDelay["']?\s*:\s*["']?(\d+)s/i);
+  if (jsonDelayMatch) {
+    const val = Number(jsonDelayMatch[1]);
+    if (Number.isFinite(val) && val > 0) {
+      return Math.min(Math.max(val * 1000, 60_000), 15 * 60_000);
+    }
+  }
+  return fallbackMs;
 }
 
 function formatApiError(err: unknown): { status: number; message: string } {
@@ -1953,6 +1966,24 @@ function setCachedTtsAudio(key: string, value: SynthesizedAudio): void {
   ttsAudioCache.set(key, value);
 }
 
+function getTtsQuotaCooldownMs(err: unknown): number {
+  const raw = err instanceof Error ? err.message : String(err);
+  const isDailyCap = /RequestsPerDay|PerDay|retry in\s+\d+h/i.test(raw);
+  if (isDailyCap) {
+    // Re-probe Gemini TTS every 5 minutes so voice switches back automatically once quota recovers
+    return Math.min(parseRetryDelayMs(err, 5 * 60_000), 5 * 60_000);
+  }
+  return Math.min(parseRetryDelayMs(err, 65_000), 3 * 60_000);
+}
+
+function areAllGeminiTtsOnCooldown(): boolean {
+  const now = Date.now();
+  return (
+    (ttsModelCooldownUntil.get("gemini-3.8-flash-lite-tts") ?? 0) > now &&
+    (ttsModelCooldownUntil.get("gemini-3.8-flash-tts") ?? 0) > now
+  );
+}
+
 async function synthesizeMaleVoice(
   _ai: GoogleGenAI,
   text: string,
@@ -2000,8 +2031,8 @@ async function synthesizeMaleVoice(
       const response = await withRetry(() => {
         const controller = new AbortController();
         const timer = setTimeout(() => {
-          controller.abort(new Error(`TIMEOUT: ${model} TTS exceeded 6500ms`));
-        }, 6500);
+          controller.abort(new Error(`TIMEOUT: ${model} TTS exceeded 9000ms`));
+        }, 9000);
         return ttsAi.models
           .generateContent({
             model,
@@ -2034,6 +2065,7 @@ async function synthesizeMaleVoice(
       const base64Audio =
         response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
       if (base64Audio) {
+        ttsModelCooldownUntil.delete(model);
         const result: SynthesizedAudio = {
           audioBase64: base64Audio,
           mimeType: "audio/wav",
@@ -2046,7 +2078,7 @@ async function synthesizeMaleVoice(
     } catch (err) {
       lastErr = err;
       if (isQuotaError(err)) {
-        ttsModelCooldownUntil.set(model, Date.now() + parseRetryDelayMs(err));
+        ttsModelCooldownUntil.set(model, Date.now() + getTtsQuotaCooldownMs(err));
       }
     }
   }
@@ -2141,12 +2173,12 @@ async function synthesizeMaleVoiceStream(
     let gotFirstTtsChunk = false;
     const firstTtsTimer = setTimeout(() => {
       if (!gotFirstTtsChunk) {
-        ttsController.abort(new Error(`TIMEOUT: ${streamModel} TTS first chunk exceeded 5500ms`));
+        ttsController.abort(new Error(`TIMEOUT: ${streamModel} TTS first chunk exceeded 8500ms`));
       }
-    }, 5500);
+    }, 8500);
     const totalTtsTimer = setTimeout(() => {
-      ttsController.abort(new Error(`TIMEOUT: ${streamModel} TTS stream exceeded 16000ms`));
-    }, 16000);
+      ttsController.abort(new Error(`TIMEOUT: ${streamModel} TTS stream exceeded 20000ms`));
+    }, 20000);
 
     try {
       const responseStream = await ttsAi.models.generateContentStream({
@@ -2194,6 +2226,7 @@ async function synthesizeMaleVoiceStream(
       }
 
       if (pcmBuffers.length > 0) {
+        ttsModelCooldownUntil.delete(streamModel);
         const wavBase64 = wrapPcm24kMonoAsWavBase64(Buffer.concat(pcmBuffers));
         setCachedTtsAudio(cacheKey, {
           audioBase64: wavBase64,
@@ -2206,7 +2239,7 @@ async function synthesizeMaleVoiceStream(
     } catch (err) {
       lastErr = err;
       if (isQuotaError(err)) {
-        ttsModelCooldownUntil.set(streamModel, Date.now() + parseRetryDelayMs(err));
+        ttsModelCooldownUntil.set(streamModel, Date.now() + getTtsQuotaCooldownMs(err));
       } else {
         console.warn(
           `TTS stream (${streamModel}) failed:`,
@@ -2230,9 +2263,30 @@ async function synthesizeMaleVoiceStream(
     }
   }
 
+  // If streaming TTS failed or timed out before producing audio (and Gemini TTS is not cooled down), try unary WAV synthesis once
+  if (!areAllGeminiTtsOnCooldown()) {
+    try {
+      const unaryFallback = await synthesizeMaleVoice(
+        ai,
+        cleanText,
+        voiceName,
+        language,
+        ttsProvider,
+        emotion
+      );
+      if (unaryFallback) {
+        return unaryFallback;
+      }
+    } catch (unaryErr) {
+      if (!lastErr) {
+        lastErr = unaryErr;
+      }
+    }
+  }
+
   if (lastErr) {
     if (isQuotaError(lastErr)) {
-      console.warn("TTS quota temporarily exhausted; returning text without audio.");
+      console.warn("TTS quota temporarily exhausted; switching to phone device TTS until quota recovers.");
     }
     throw lastErr;
   }
@@ -2847,6 +2901,7 @@ async function startServer() {
         let streamedChunks = 0;
         let fallbackAudio: SynthesizedAudio | null = null;
         let ttsWarning: string | null = null;
+        let ttsMode: "gemini" | "elevenlabs" | "device_tts" = "gemini";
         try {
           fallbackAudio = await synthesizeMaleVoiceStream(
             ai,
@@ -2865,8 +2920,19 @@ async function startServer() {
               );
             }
           );
+          if (fallbackAudio?.provider) {
+            ttsMode = fallbackAudio.provider;
+          } else if (streamedChunks === 0) {
+            ttsMode = "device_tts";
+          }
         } catch (ttsErr) {
-          ttsWarning = formatApiError(ttsErr).message;
+          if (isQuotaError(ttsErr)) {
+            ttsMode = "device_tts";
+            ttsWarning = null;
+          } else {
+            ttsMode = "device_tts";
+            ttsWarning = formatApiError(ttsErr).message;
+          }
         }
 
         if (streamedChunks > 0) {
@@ -2874,6 +2940,7 @@ async function startServer() {
             JSON.stringify({
               type: "audio_done",
               emotion,
+              ttsMode: "gemini",
               ttsWarning,
             }) + "\n"
           );
@@ -2884,6 +2951,7 @@ async function startServer() {
               audioBase64: fallbackAudio?.audioBase64 ?? null,
               audioMimeType: fallbackAudio?.mimeType ?? "audio/wav",
               ttsProvider: fallbackAudio?.provider ?? store.settings.ttsProvider,
+              ttsMode,
               emotion,
               ttsWarning,
             }) + "\n"
@@ -3409,23 +3477,10 @@ async function startServer() {
           }) + "\n"
         );
 
-        if (lowBandwidth) {
-          res.write(
-            JSON.stringify({
-              type: "audio",
-              audioBase64: null,
-              audioMimeType: "audio/wav",
-              emotion,
-              skippedForBandwidth: true,
-            }) + "\n"
-          );
-          res.end();
-          return;
-        }
-
         let streamedChunks = 0;
         let fallbackAudio: SynthesizedAudio | null = null;
         let ttsWarning: string | null = null;
+        let ttsMode: "gemini" | "elevenlabs" | "device_tts" = "gemini";
         try {
           fallbackAudio = await synthesizeMaleVoiceStream(
             ai,
@@ -3444,8 +3499,19 @@ async function startServer() {
               );
             }
           );
+          if (fallbackAudio?.provider) {
+            ttsMode = fallbackAudio.provider;
+          } else if (streamedChunks === 0) {
+            ttsMode = "device_tts";
+          }
         } catch (ttsErr) {
-          ttsWarning = formatApiError(ttsErr).message;
+          if (isQuotaError(ttsErr)) {
+            ttsMode = "device_tts";
+            ttsWarning = null;
+          } else {
+            ttsMode = "device_tts";
+            ttsWarning = formatApiError(ttsErr).message;
+          }
         }
 
         if (streamedChunks > 0) {
@@ -3453,6 +3519,7 @@ async function startServer() {
             JSON.stringify({
               type: "audio_done",
               emotion,
+              ttsMode: "gemini",
               ttsWarning,
             }) + "\n"
           );
@@ -3462,6 +3529,7 @@ async function startServer() {
               type: "audio",
               audioBase64: fallbackAudio?.audioBase64 ?? null,
               audioMimeType: fallbackAudio?.mimeType ?? "audio/wav",
+              ttsMode,
               emotion,
               ttsWarning,
             }) + "\n"
@@ -3474,6 +3542,7 @@ async function startServer() {
       let audioBase64: string | null = null;
       let audioMimeType = "audio/wav";
       let ttsWarning: string | null = null;
+      let ttsMode: "gemini" | "elevenlabs" | "device_tts" = "gemini";
       try {
         const tts = await synthesizeMaleVoice(
           ai,
@@ -3485,8 +3554,15 @@ async function startServer() {
         );
         audioBase64 = tts?.audioBase64 ?? null;
         audioMimeType = tts?.mimeType ?? "audio/wav";
+        ttsMode = tts?.provider ?? (audioBase64 ? "gemini" : "device_tts");
       } catch (ttsErr) {
-        ttsWarning = formatApiError(ttsErr).message;
+        if (isQuotaError(ttsErr)) {
+          ttsMode = "device_tts";
+          ttsWarning = null;
+        } else {
+          ttsMode = "device_tts";
+          ttsWarning = formatApiError(ttsErr).message;
+        }
         audioBase64 = null;
       }
 
@@ -3495,6 +3571,7 @@ async function startServer() {
         peeMessage: peeMsg,
         audioBase64,
         audioMimeType,
+        ttsMode,
         emotion,
         sentiment: userSentiment,
         ttsWarning,
@@ -3513,7 +3590,7 @@ async function startServer() {
     }
   });
 
-  // Synthesize male voice audio via Gemini Flash TTS or ElevenLabs with emotion
+  // Synthesize male voice audio via Gemini Flash TTS or ElevenLabs with automatic phone TTS fallback
   app.post("/api/pee/speak", async (req, res) => {
     try {
       const text = String(req.body?.text ?? "").trim();
@@ -3543,24 +3620,44 @@ async function startServer() {
           : "warm";
 
       const ai = getAiClient();
-      const tts = await synthesizeMaleVoice(
-        ai,
-        text,
-        voiceName,
-        store.settings.language,
-        store.settings.ttsProvider,
-        emotion
-      );
-      if (!tts?.audioBase64) {
-        return res.status(500).json({ error: "TTS returned empty audio." });
+      try {
+        const tts = await synthesizeMaleVoice(
+          ai,
+          text,
+          voiceName,
+          store.settings.language,
+          store.settings.ttsProvider,
+          emotion
+        );
+        if (!tts?.audioBase64) {
+          return res.json({
+            audioBase64: null,
+            mimeType: "audio/wav",
+            ttsMode: "device_tts",
+            emotion,
+            voiceName,
+          });
+        }
+        return res.json({
+          audioBase64: tts.audioBase64,
+          mimeType: tts.mimeType,
+          provider: tts.provider,
+          ttsMode: tts.provider,
+          emotion,
+          voiceName,
+        });
+      } catch (ttsErr) {
+        if (isQuotaError(ttsErr)) {
+          return res.json({
+            audioBase64: null,
+            mimeType: "audio/wav",
+            ttsMode: "device_tts",
+            emotion,
+            voiceName,
+          });
+        }
+        throw ttsErr;
       }
-      res.json({
-        audioBase64: tts.audioBase64,
-        mimeType: tts.mimeType,
-        provider: tts.provider,
-        emotion,
-        voiceName,
-      });
     } catch (err) {
       const { status, message } = formatApiError(err);
       res.status(status).json({ error: message });
@@ -4012,6 +4109,7 @@ async function startServer() {
         let streamedChunks = 0;
         let fallbackAudio: SynthesizedAudio | null = null;
         let ttsWarning: string | null = null;
+        let ttsMode: "gemini" | "elevenlabs" | "device_tts" = "gemini";
         try {
           fallbackAudio = await synthesizeMaleVoiceStream(
             ai,
@@ -4030,8 +4128,19 @@ async function startServer() {
               );
             }
           );
+          if (fallbackAudio?.provider) {
+            ttsMode = fallbackAudio.provider;
+          } else if (streamedChunks === 0) {
+            ttsMode = "device_tts";
+          }
         } catch (ttsErr) {
-          ttsWarning = formatApiError(ttsErr).message;
+          if (isQuotaError(ttsErr)) {
+            ttsMode = "device_tts";
+            ttsWarning = null;
+          } else {
+            ttsMode = "device_tts";
+            ttsWarning = formatApiError(ttsErr).message;
+          }
         }
 
         if (streamedChunks > 0) {
@@ -4039,6 +4148,7 @@ async function startServer() {
             JSON.stringify({
               type: "audio_done",
               emotion,
+              ttsMode: "gemini",
               ttsWarning,
             }) + "\n"
           );
@@ -4048,6 +4158,7 @@ async function startServer() {
               type: "audio",
               audioBase64: fallbackAudio?.audioBase64 ?? null,
               audioMimeType: fallbackAudio?.mimeType ?? "audio/wav",
+              ttsMode,
               emotion,
               ttsWarning,
             }) + "\n"
@@ -4764,23 +4875,10 @@ async function startServer() {
           }) + "\n"
         );
 
-        if (lowBandwidth) {
-          res.write(
-            JSON.stringify({
-              type: "audio",
-              audioBase64: null,
-              audioMimeType: "audio/wav",
-              emotion,
-              skippedForBandwidth: true,
-            }) + "\n"
-          );
-          res.end();
-          return;
-        }
-
         let streamedChunks = 0;
         let fallbackAudio: SynthesizedAudio | null = null;
         let ttsWarning: string | null = null;
+        let ttsMode: "gemini" | "elevenlabs" | "device_tts" = "gemini";
         try {
           fallbackAudio = await synthesizeMaleVoiceStream(
             ai,
@@ -4794,18 +4892,30 @@ async function startServer() {
               res.write(JSON.stringify({ type: "audio_chunk", pcmBase64 }) + "\n");
             }
           );
+          if (fallbackAudio?.provider) {
+            ttsMode = fallbackAudio.provider;
+          } else if (streamedChunks === 0) {
+            ttsMode = "device_tts";
+          }
         } catch (ttsErr) {
-          ttsWarning = formatApiError(ttsErr).message;
+          if (isQuotaError(ttsErr)) {
+            ttsMode = "device_tts";
+            ttsWarning = null;
+          } else {
+            ttsMode = "device_tts";
+            ttsWarning = formatApiError(ttsErr).message;
+          }
         }
 
         if (streamedChunks > 0) {
-          res.write(JSON.stringify({ type: "audio_done", emotion, ttsWarning }) + "\n");
+          res.write(JSON.stringify({ type: "audio_done", emotion, ttsMode: "gemini", ttsWarning }) + "\n");
         } else {
           res.write(
             JSON.stringify({
               type: "audio",
               audioBase64: fallbackAudio?.audioBase64 ?? null,
               audioMimeType: fallbackAudio?.mimeType ?? "audio/wav",
+              ttsMode,
               emotion,
               ttsWarning,
             }) + "\n"

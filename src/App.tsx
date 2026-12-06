@@ -114,6 +114,7 @@ export default function App() {
   const [isListening, setIsListening] = useState(false);
   const [isMicOpen, setIsMicOpen] = useState(false);
   const [isSlowNetwork, setIsSlowNetwork] = useState<boolean>(() => detectSlowNetwork());
+  const [activeTtsEngine, setActiveTtsEngine] = useState<"gemini" | "device_tts" | "elevenlabs">("gemini");
   const [heardHint, setHeardHint] = useState<string | null>(null);
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -150,8 +151,11 @@ export default function App() {
   const manualMicPausedRef = useRef(false);
   const micBlockedRef = useRef(false);
   const micRestartTimerRef = useRef<number | null>(null);
+  const micRetryCountRef = useRef(0);
   const lowBatteryNotifiedRef = useRef(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const keepAliveAudioRef = useRef<HTMLAudioElement | null>(null);
+  const keepAliveUrlRef = useRef<string | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const silentMicRef = useRef<SilentMicController | null>(null);
   const silentMicSeqRef = useRef(0);
@@ -318,10 +322,12 @@ export default function App() {
         .webkitAudioContext;
     if (!Ctx) return null;
     if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
-      const ctx = new Ctx({
-        sampleRate: 24000,
-        latencyHint: "interactive",
-      });
+      let ctx: AudioContext;
+      try {
+        ctx = new Ctx({ latencyHint: "interactive" });
+      } catch {
+        ctx = new Ctx();
+      }
       audioCtxRef.current = ctx;
 
       const isFenrir = voiceNameRef.current === "Fenrir";
@@ -364,6 +370,85 @@ export default function App() {
       void audioCtxRef.current.resume();
     }
     return audioCtxRef.current;
+  }, []);
+
+  const getKeepAliveAudioUrl = useCallback((): string | null => {
+    if (typeof window === "undefined") return null;
+    if (keepAliveUrlRef.current) return keepAliveUrlRef.current;
+
+    // 2-second 8kHz mono pure-zero silence WAV keeps Android Chrome's background audio/mic service alive when screen is off
+    const sampleRate = 8000;
+    const numSamples = sampleRate * 2;
+    const buffer = new ArrayBuffer(44 + numSamples * 2);
+    const view = new DataView(buffer);
+    const writeAscii = (offset: number, str: string) => {
+      for (let i = 0; i < str.length; i++) {
+        view.setUint8(offset + i, str.charCodeAt(i));
+      }
+    };
+    writeAscii(0, "RIFF");
+    view.setUint32(4, 36 + numSamples * 2, true);
+    writeAscii(8, "WAVE");
+    writeAscii(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeAscii(36, "data");
+    view.setUint32(40, numSamples * 2, true);
+
+    const url = URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+    keepAliveUrlRef.current = url;
+    return url;
+  }, []);
+
+  const startKeepAliveAudio = useCallback(() => {
+    if (typeof window === "undefined" || !isOnRef.current) return;
+    if (!keepAliveAudioRef.current) {
+      const el = new Audio();
+      el.loop = true;
+      el.volume = 0.01;
+      el.setAttribute("playsinline", "true");
+      keepAliveAudioRef.current = el;
+    }
+    const el = keepAliveAudioRef.current;
+    const url = getKeepAliveAudioUrl();
+    if (url && el.src !== url) {
+      el.src = url;
+    }
+    if (el.paused) {
+      el.play().catch(() => {
+        // Ignore if autoplay gated before gesture
+      });
+    }
+    if ("mediaSession" in navigator) {
+      try {
+        navigator.mediaSession.playbackState = "playing";
+      } catch {
+        // ignore mediaSession state errors
+      }
+    }
+  }, [getKeepAliveAudioUrl]);
+
+  const stopKeepAliveAudio = useCallback(() => {
+    if (keepAliveAudioRef.current) {
+      try {
+        keepAliveAudioRef.current.pause();
+        keepAliveAudioRef.current.currentTime = 0;
+      } catch {
+        // ignore keepalive pause errors
+      }
+    }
+    if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+      try {
+        navigator.mediaSession.playbackState = "none";
+      } catch {
+        // ignore mediaSession state errors
+      }
+    }
   }, []);
 
   const unlockAudio = useCallback(() => {
@@ -773,14 +858,28 @@ export default function App() {
         source.connect(ctx.destination);
       }
 
-      const leadIn = nextPlayTimeRef.current === 0 ? 0.03 : 0.01;
-      const startAt = Math.max(ctx.currentTime + leadIn, nextPlayTimeRef.current);
-      source.start(startAt);
-      nextPlayTimeRef.current = startAt + buffer.duration;
-      activeSourcesRef.current.add(source);
-      source.onended = () => {
-        activeSourcesRef.current.delete(source);
+      const schedulePlayback = () => {
+        if (isPausedRef.current) return;
+        const leadIn = nextPlayTimeRef.current <= ctx.currentTime ? 0.03 : 0.01;
+        const startAt = Math.max(ctx.currentTime + leadIn, nextPlayTimeRef.current);
+        source.start(startAt);
+        nextPlayTimeRef.current = startAt + buffer.duration;
+        activeSourcesRef.current.add(source);
+        source.onended = () => {
+          activeSourcesRef.current.delete(source);
+        };
       };
+
+      if (ctx.state === "suspended") {
+        void ctx
+          .resume()
+          .then(schedulePlayback)
+          .catch(() => {
+            schedulePlayback();
+          });
+      } else {
+        schedulePlayback();
+      }
     },
     [ensureAudioContext]
   );
@@ -828,7 +927,11 @@ export default function App() {
       preloadedBase64?: string | null,
       preloadedMimeType?: string | null,
       emotion?: VoiceEmotion,
-      options?: { allowFetch?: boolean; warningMessage?: string | null }
+      options?: {
+        allowFetch?: boolean;
+        warningMessage?: string | null;
+        ttsMode?: "gemini" | "elevenlabs" | "device_tts";
+      }
     ) => {
       if (isPausedRef.current) return;
       if (!isOnRef.current && !preloadedBase64 && !options?.allowFetch) return;
@@ -837,14 +940,19 @@ export default function App() {
 
       let base64 = preloadedBase64 ?? null;
       let mimeType = preloadedMimeType || "audio/wav";
+      let resolvedEngine: "gemini" | "elevenlabs" | "device_tts" =
+        options?.ttsMode ?? "gemini";
 
       if (!base64 && !options?.allowFetch) {
-        // Gemini/ElevenLabs TTS failed or hit quota: automatically speak with browser speechSynthesis
+        setActiveTtsEngine("device_tts");
+        if (options?.warningMessage) {
+          setErrorMsg(options.warningMessage);
+        } else {
+          setErrorMsg(null);
+        }
+        // Gemini/ElevenLabs TTS quota exhausted or unavailable: speak immediately with phone TTS
         const spokeWithFallback = await speakWithBrowserFallback(text);
         if (!spokeWithFallback) {
-          if (options?.warningMessage) {
-            setErrorMsg(options.warningMessage);
-          }
           if (speechSeqRef.current === callSeq && isOnRef.current && !isPausedRef.current) {
             updateStatus(micOpenRef.current ? "listening" : "idle");
             resumeUnlimitedListeningRef.current();
@@ -869,8 +977,10 @@ export default function App() {
             }),
           });
           const payload = (await res.json()) as {
-            audioBase64?: string;
+            audioBase64?: string | null;
             mimeType?: string;
+            provider?: "gemini" | "elevenlabs";
+            ttsMode?: "gemini" | "elevenlabs" | "device_tts";
             error?: string;
           };
           if (!res.ok) {
@@ -878,11 +988,27 @@ export default function App() {
           }
           base64 = payload.audioBase64 ?? null;
           if (payload.mimeType) mimeType = payload.mimeType;
+          resolvedEngine = payload.ttsMode ?? payload.provider ?? "gemini";
+
+          if (!base64 || resolvedEngine === "device_tts") {
+            setActiveTtsEngine("device_tts");
+            setErrorMsg(null);
+            usedFallback = true;
+            const spokeWithFallback = await speakWithBrowserFallback(text);
+            if (!spokeWithFallback && speechSeqRef.current === callSeq && isOnRef.current && !isPausedRef.current) {
+              updateStatus(micOpenRef.current ? "listening" : "idle");
+              resumeUnlimitedListeningRef.current();
+            }
+            return;
+          }
         }
 
         if (!base64) {
           throw new Error("Voice audio was empty.");
         }
+
+        setActiveTtsEngine(resolvedEngine === "elevenlabs" ? "elevenlabs" : "gemini");
+        setErrorMsg(null);
 
         if (speechSeqRef.current !== callSeq || isPausedRef.current) {
           return;
@@ -1200,6 +1326,9 @@ export default function App() {
     }
 
     if (screenMode === "hud") {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return null;
+      }
       const now = new Date();
       const canvas = document.createElement("canvas");
       canvas.width = 960;
@@ -1496,6 +1625,8 @@ export default function App() {
             enqueuePcmChunks(chunks);
             if (!startedPcmStream) {
               startedPcmStream = true;
+              setActiveTtsEngine("gemini");
+              setErrorMsg(null);
               updateStatus("speaking");
             }
           },
@@ -1540,6 +1671,7 @@ export default function App() {
             }
             if (ev.type === "audio_done") {
               audioFinalized = true;
+              setActiveTtsEngine("gemini");
               finishPcmStream(ev.ttsWarning as string | null | undefined);
             }
             if (ev.type === "audio" || ev.type === "single") {
@@ -1552,6 +1684,7 @@ export default function App() {
                 {
                   allowFetch: false,
                   warningMessage: ev.ttsWarning as string | null | undefined,
+                  ttsMode: ev.ttsMode as "gemini" | "elevenlabs" | "device_tts" | undefined,
                 }
               );
             }
@@ -1946,8 +2079,10 @@ export default function App() {
             window.clearTimeout(wakeTimer);
           }
           const elapsed = Date.now() - startedAt;
-          if (elapsed > 4800 && !isSlowNetworkRef.current) {
+          if (elapsed > 6500 && !isSlowNetworkRef.current) {
             setIsSlowNetwork(true);
+          } else if (elapsed < 3200 && isSlowNetworkRef.current && !detectSlowNetwork()) {
+            setIsSlowNetwork(false);
           }
           if (!res.ok || !isOnRef.current) return;
           const data = (await res.json()) as {
@@ -2020,8 +2155,11 @@ export default function App() {
           } finally {
             window.clearTimeout(voiceTimeout);
           }
-          if (Date.now() - voiceStartAt > 5200 && !isSlowNetworkRef.current) {
+          const voiceElapsed = Date.now() - voiceStartAt;
+          if (voiceElapsed > 6500 && !isSlowNetworkRef.current) {
             setIsSlowNetwork(true);
+          } else if (voiceElapsed < 3500 && isSlowNetworkRef.current && !detectSlowNetwork()) {
+            setIsSlowNetwork(false);
           }
           if (!res.ok) {
             const errData = (await res.json()) as { error?: string };
@@ -2042,6 +2180,8 @@ export default function App() {
               enqueuePcmChunks(chunks);
               if (!startedPcmStream) {
                 startedPcmStream = true;
+                setActiveTtsEngine("gemini");
+                setErrorMsg(null);
                 updateStatus("speaking");
               }
             },
@@ -2103,6 +2243,7 @@ export default function App() {
               }
               if (ev.type === "audio_done") {
                 audioFinalized = true;
+                setActiveTtsEngine("gemini");
                 finishPcmStream(ev.ttsWarning as string | null | undefined);
               }
               if (ev.type === "audio" || ev.type === "single") {
@@ -2115,6 +2256,7 @@ export default function App() {
                   {
                     allowFetch: false,
                     warningMessage: ev.ttsWarning as string | null | undefined,
+                    ttsMode: ev.ttsMode as "gemini" | "elevenlabs" | "device_tts" | undefined,
                   }
                 );
               }
@@ -2190,19 +2332,22 @@ export default function App() {
     ]
   );
 
-  // Silent Web Audio listener: zero Android/browser tone; runs ONLY when App is On
+  // Silent Web Audio listener: zero Android/browser tone; stays active even when screen turns off
   const startSilentListening = useCallback(async (): Promise<boolean> => {
     if (!isOnRef.current || !isSilentMicSupported() || micBlockedRef.current) {
       return false;
     }
     if (silentMicRef.current?.isActive()) {
+      void silentMicRef.current.resume();
       setIsListening(true);
       updateStatus(micOpenRef.current ? "listening" : "idle");
       return true;
     }
 
     const mySeq = ++silentMicSeqRef.current;
+    const sharedCtx = ensureAudioContext() ?? undefined;
     const controller = await startSilentMicListener({
+      audioContext: sharedCtx,
       shouldPauseCapture: () =>
         !isOnRef.current ||
         utteranceInFlightRef.current ||
@@ -2228,10 +2373,25 @@ export default function App() {
       },
       onPermissionDenied: () => {
         micBlockedRef.current = true;
+        silentMicRef.current = null;
         setIsListening(false);
       },
       onError: () => {
+        silentMicRef.current = null;
         setIsListening(false);
+        if (isOnRef.current && !manualMicPausedRef.current && !micBlockedRef.current) {
+          const delayMs = Math.min(2500, 450 * Math.pow(2, micRetryCountRef.current));
+          micRetryCountRef.current = Math.min(3, micRetryCountRef.current + 1);
+          if (micRestartTimerRef.current !== null) {
+            window.clearTimeout(micRestartTimerRef.current);
+          }
+          micRestartTimerRef.current = window.setTimeout(() => {
+            micRestartTimerRef.current = null;
+            if (isOnRef.current && !manualMicPausedRef.current && !micBlockedRef.current) {
+              void startSilentListening();
+            }
+          }, delayMs);
+        }
       },
     });
 
@@ -2245,11 +2405,13 @@ export default function App() {
       return false;
     }
 
+    micRetryCountRef.current = 0;
     silentMicRef.current = controller;
     setIsListening(true);
     updateStatus(micOpenRef.current ? "listening" : "idle");
     return true;
   }, [
+    ensureAudioContext,
     handleBargeIn,
     isAudioPlayingNow,
     processSilentUtterance,
@@ -2262,6 +2424,7 @@ export default function App() {
         return;
       }
       if (silentMicRef.current?.isActive()) {
+        void silentMicRef.current.resume();
         if (!isCuePlayingRef.current && statusRef.current !== "thinking") {
           updateStatus(micOpenRef.current ? "listening" : "idle");
         }
@@ -2283,20 +2446,52 @@ export default function App() {
   useEffect(() => {
     if (!isOn) {
       stopListening();
+      stopKeepAliveAudio();
       return;
     }
+    startKeepAliveAudio();
     if (!silentMicRef.current?.isActive() && !micBlockedRef.current) {
       void startSilentListening();
     }
-  }, [isOn, startSilentListening, stopListening]);
+  }, [isOn, startKeepAliveAudio, startSilentListening, stopKeepAliveAudio, stopListening]);
+
+  // Background watchdog keeps silent audio keepalive, AudioContext, and mic capture alive when screen turns off
+  useEffect(() => {
+    if (!isOn) return;
+    const id = window.setInterval(() => {
+      if (!isOnRef.current) return;
+      startKeepAliveAudio();
+      if (audioCtxRef.current?.state === "suspended") {
+        void audioCtxRef.current.resume().catch(() => undefined);
+      }
+      if (silentMicRef.current?.isActive()) {
+        void silentMicRef.current.resume();
+      } else if (
+        !manualMicPausedRef.current &&
+        !micBlockedRef.current &&
+        micRestartTimerRef.current === null
+      ) {
+        void startSilentListening();
+      }
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, [isOn, startKeepAliveAudio, startSilentListening]);
 
   useEffect(() => {
     return () => {
       stopListening();
+      stopKeepAliveAudio();
+      if (keepAliveUrlRef.current) {
+        URL.revokeObjectURL(keepAliveUrlRef.current);
+        keepAliveUrlRef.current = null;
+      }
     };
-  }, [stopListening]);
+  }, [stopKeepAliveAudio, stopListening]);
 
   const acquireBackgroundSession = useCallback(async () => {
+    if (isOnRef.current) {
+      startKeepAliveAudio();
+    }
     try {
       if ("wakeLock" in navigator) {
         const sentinel = await navigator.wakeLock.request("screen");
@@ -2314,8 +2509,10 @@ export default function App() {
         artist: "For Goutam · Male Voice",
         album: "Background Voice Mode",
       });
+      navigator.mediaSession.playbackState = isOnRef.current ? "playing" : "none";
       navigator.mediaSession.setActionHandler("play", () => {
         if (isOnRef.current) {
+          startKeepAliveAudio();
           openMicWithCue();
           void startSilentListening();
         }
@@ -2326,20 +2523,31 @@ export default function App() {
         }
       });
     }
-  }, [muteMicWithCue, openMicWithCue, startSilentListening]);
+  }, [muteMicWithCue, openMicWithCue, startKeepAliveAudio, startSilentListening]);
 
-  // Keep wake lock active across tab visibility switches during unlimited talking sessions
+  // Keep mic, keepalive audio, and wake lock active across screen-off and tab visibility transitions
   useEffect(() => {
     const handleVisibility = () => {
-      if (document.visibilityState === "visible" && isOnRef.current && !wakeLockRef.current) {
+      if (!isOnRef.current) return;
+      startKeepAliveAudio();
+      if (audioCtxRef.current?.state === "suspended") {
+        void audioCtxRef.current.resume().catch(() => undefined);
+      }
+      if (silentMicRef.current?.isActive()) {
+        void silentMicRef.current.resume();
+      } else if (!manualMicPausedRef.current && !micBlockedRef.current) {
+        void startSilentListening();
+      }
+      if (document.visibilityState === "visible" && !wakeLockRef.current) {
         void acquireBackgroundSession();
       }
     };
     document.addEventListener("visibilitychange", handleVisibility);
     return () => document.removeEventListener("visibilitychange", handleVisibility);
-  }, [acquireBackgroundSession]);
+  }, [acquireBackgroundSession, startKeepAliveAudio, startSilentListening]);
 
   const releaseBackgroundSession = useCallback(async () => {
+    stopKeepAliveAudio();
     if (wakeLockRef.current) {
       try {
         await wakeLockRef.current.release();
@@ -2349,7 +2557,7 @@ export default function App() {
       wakeLockRef.current = null;
     }
     setWakeLockActive(false);
-  }, []);
+  }, [stopKeepAliveAudio]);
 
   const handleTogglePower = useCallback(async () => {
     setErrorMsg(null);
@@ -2383,6 +2591,7 @@ export default function App() {
     utteranceInFlightRef.current = false;
     manualMicPausedRef.current = false;
     micBlockedRef.current = false;
+    micRetryCountRef.current = 0;
     if (streamAbortRef.current) {
       streamAbortRef.current.abort();
       streamAbortRef.current = null;
@@ -2394,6 +2603,7 @@ export default function App() {
     isOnRef.current = true;
     updateStatus("idle");
 
+    startKeepAliveAudio();
     void acquireBackgroundSession();
     if (!isSlowNetworkRef.current) {
       void preloadVoiceCues();
@@ -2408,6 +2618,7 @@ export default function App() {
     isOn,
     preloadVoiceCues,
     releaseBackgroundSession,
+    startKeepAliveAudio,
     startSilentListening,
     stopListening,
     stopSpeechOutput,
@@ -2597,6 +2808,7 @@ export default function App() {
             isListening={isListening}
             isLowPowerActive={isLowPowerActive}
             isSlowNetwork={isSlowNetwork}
+            activeTtsEngine={activeTtsEngine}
             heardHint={heardHint}
             batteryLevel={batteryLevel}
             isCharging={isCharging}

@@ -10,9 +10,11 @@ export interface SilentMicUtterance {
 export interface SilentMicController {
   stop: () => void;
   isActive: () => boolean;
+  resume: () => Promise<void>;
 }
 
 export interface SilentMicOptions {
+  audioContext?: AudioContext;
   shouldPauseCapture?: () => boolean;
   isAiSpeaking?: () => boolean;
   isWakeMode?: () => boolean;
@@ -239,8 +241,14 @@ export async function startSilentMicListener(
   }
 
   let ctx: AudioContext;
+  let ownsContext = false;
   try {
-    ctx = new Ctx();
+    if (options.audioContext && options.audioContext.state !== "closed") {
+      ctx = options.audioContext;
+    } else {
+      ctx = new Ctx({ latencyHint: "interactive" });
+      ownsContext = true;
+    }
     if (ctx.state === "suspended") {
       await ctx.resume().catch(() => undefined);
     }
@@ -274,7 +282,9 @@ export async function startSilentMicListener(
 
   if (typeof ctx.createScriptProcessor !== "function") {
     stream.getTracks().forEach((t) => t.stop());
-    void ctx.close().catch(() => undefined);
+    if (ownsContext) {
+      void ctx.close().catch(() => undefined);
+    }
     return null;
   }
 
@@ -283,6 +293,8 @@ export async function startSilentMicListener(
   const maxPreRollBlocks = Math.max(5, Math.ceil((0.3 * sampleRate) / 1024));
 
   let stopped = false;
+  let lastAudioProcessAt = Date.now();
+  let mutedSince: number | null = null;
   let noiseFloorRms = 0.008;
   let inSpeech = false;
   let onsetCount = 0;
@@ -354,6 +366,7 @@ export async function startSilentMicListener(
 
   processor.onaudioprocess = (ev) => {
     if (stopped) return;
+    lastAudioProcessAt = Date.now();
 
     const input = ev.inputBuffer.getChannelData(0);
     const block = new Float32Array(input);
@@ -533,36 +546,115 @@ export async function startSilentMicListener(
   processor.connect(muteGain);
   muteGain.connect(ctx.destination);
 
-  const resumeIfSuspended = () => {
-    if (!stopped && ctx.state === "suspended") {
-      void ctx.resume().catch(() => undefined);
+  const resumeIfSuspended = async (): Promise<void> => {
+    if (stopped) return;
+    if (ctx.state !== "running") {
+      try {
+        await ctx.resume();
+      } catch {
+        // ignore resume errors while suspended
+      }
     }
   };
-  window.addEventListener("pointerdown", resumeIfSuspended, { passive: true });
-  window.addEventListener("keydown", resumeIfSuspended, { passive: true });
+
+  const handleStateChange = () => {
+    if (!stopped && ctx.state !== "running") {
+      void resumeIfSuspended();
+    }
+  };
+
+  const handleVisibilityOrFocus = () => {
+    void resumeIfSuspended();
+  };
+
+  const audioTracks = stream.getAudioTracks();
+  let watchdogId: number | null = null;
+
+  const cleanup = () => {
+    if (stopped) return;
+    stopped = true;
+    if (watchdogId !== null) {
+      window.clearInterval(watchdogId);
+      watchdogId = null;
+    }
+    ctx.removeEventListener("statechange", handleStateChange);
+    document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.removeEventListener("focus", handleVisibilityOrFocus);
+    window.removeEventListener("pointerdown", handleVisibilityOrFocus);
+    window.removeEventListener("keydown", handleVisibilityOrFocus);
+    for (const track of audioTracks) {
+      track.removeEventListener("ended", handleTrackEnded);
+      track.removeEventListener("unmute", handleVisibilityOrFocus);
+    }
+    processor.onaudioprocess = null;
+    options.onAudioLevel?.(0, [0, 0, 0, 0]);
+    try {
+      source.disconnect();
+      highPass.disconnect();
+      lowPass.disconnect();
+      analyser.disconnect();
+      processor.disconnect();
+      muteGain.disconnect();
+    } catch {
+      // ignore disconnect errors
+    }
+    stream.getTracks().forEach((t) => t.stop());
+    if (ownsContext) {
+      void ctx.close().catch(() => undefined);
+    }
+    resetVadState();
+  };
+
+  const handleTrackEnded = () => {
+    if (stopped) return;
+    cleanup();
+    options.onError?.(new Error("Microphone stream ended."));
+  };
+
+  ctx.addEventListener("statechange", handleStateChange);
+  document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+  window.addEventListener("focus", handleVisibilityOrFocus);
+  window.addEventListener("pointerdown", handleVisibilityOrFocus, { passive: true });
+  window.addEventListener("keydown", handleVisibilityOrFocus, { passive: true });
+  for (const track of audioTracks) {
+    track.addEventListener("ended", handleTrackEnded);
+    track.addEventListener("unmute", handleVisibilityOrFocus);
+  }
+
+  watchdogId = window.setInterval(() => {
+    if (stopped) return;
+    if (ctx.state !== "running") {
+      void resumeIfSuspended();
+    }
+    if (audioTracks.some((t) => t.readyState === "ended")) {
+      handleTrackEnded();
+      return;
+    }
+    const allMuted = audioTracks.length > 0 && audioTracks.every((t) => t.muted);
+    if (allMuted) {
+      if (mutedSince === null) {
+        mutedSince = Date.now();
+      } else if (Date.now() - mutedSince >= 3500) {
+        cleanup();
+        options.onError?.(new Error("Microphone track muted by OS."));
+        return;
+      }
+    } else {
+      mutedSince = null;
+    }
+    const stalledFor = Date.now() - lastAudioProcessAt;
+    if (stalledFor > 3000) {
+      void resumeIfSuspended();
+    }
+    if (stalledFor > 6500) {
+      cleanup();
+      options.onError?.(new Error("Microphone capture stalled in background."));
+    }
+  }, 1000);
 
   return {
     isActive: () => !stopped,
-    stop: () => {
-      if (stopped) return;
-      stopped = true;
-      window.removeEventListener("pointerdown", resumeIfSuspended);
-      window.removeEventListener("keydown", resumeIfSuspended);
-      processor.onaudioprocess = null;
-      options.onAudioLevel?.(0, [0, 0, 0, 0]);
-      try {
-        source.disconnect();
-        highPass.disconnect();
-        lowPass.disconnect();
-        analyser.disconnect();
-        processor.disconnect();
-        muteGain.disconnect();
-      } catch {
-        // ignore disconnect errors
-      }
-      stream.getTracks().forEach((t) => t.stop());
-      void ctx.close().catch(() => undefined);
-      resetVadState();
-    },
+    resume: resumeIfSuspended,
+    stop: cleanup,
   };
 }
