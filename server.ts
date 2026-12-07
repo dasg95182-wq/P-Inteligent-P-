@@ -878,13 +878,13 @@ const deleteMemoryDeclaration: FunctionDeclaration = {
 const controlPhoneAppDeclaration: FunctionDeclaration = {
   name: "control_phone_app",
   description:
-    "Open an app on Goutam's Android phone or perform an action inside it (send a WhatsApp message, play music on Spotify, search YouTube, set an alarm, open Settings, call someone, open Maps, etc.).",
+    "Open an app on Goutam's Android phone or perform an action inside it: schedule a meeting on Google Calendar, send a WhatsApp message or auto-reply, play music on Spotify/YouTube, set an alarm on Clock, open Google Maps for directions, make a Phone call, open Gmail, open Settings, etc.",
   parameters: {
     type: Type.OBJECT,
     properties: {
       appName: {
         type: Type.STRING,
-        description: "Name of the Android app, e.g. WhatsApp, Spotify, YouTube, Clock, Maps, Camera, Settings, Phone, Gmail.",
+        description: "Name of the Android app, e.g. WhatsApp, Google Calendar, Spotify, YouTube, Clock, Google Maps, Camera, Settings, Phone, Gmail.",
       },
       actionType: {
         type: Type.STRING,
@@ -892,15 +892,15 @@ const controlPhoneAppDeclaration: FunctionDeclaration = {
       },
       targetQuery: {
         type: Type.STRING,
-        description: "Contact name, song/video query, alarm time, phone number, or setting name.",
+        description: "Contact name, meeting title, song/video query, alarm time, map destination, phone number, or setting name.",
       },
       messageText: {
         type: Type.STRING,
-        description: "Optional message text to pre-fill or send.",
+        description: "Optional message or auto-reply text to pre-fill or send.",
       },
       summary: {
         type: Type.STRING,
-        description: "Short human-readable summary of the phone action, e.g. 'Open Spotify and play lo-fi beats'.",
+        description: "Short human-readable summary of the phone action, e.g. 'Schedule meeting on Google Calendar'.",
       },
     },
     required: ["appName", "actionType", "summary"],
@@ -937,6 +937,64 @@ const openQrScannerDeclaration: FunctionDeclaration = {
     },
   },
 };
+
+const setAutoReplyDeclaration: FunctionDeclaration = {
+  name: "set_auto_reply",
+  description:
+    "Turn automatic WhatsApp/message auto-reply mode ON or OFF whenever Goutam asks to enable, disable, toggle, turn on, or turn off auto-reply.",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      enabled: {
+        type: Type.BOOLEAN,
+        description: "true to turn Auto-Reply ON, false to turn Auto-Reply OFF.",
+      },
+    },
+    required: ["enabled"],
+  },
+};
+
+const checkScheduleDeclaration: FunctionDeclaration = {
+  name: "check_schedule",
+  description:
+    "Check Goutam's schedule, upcoming meetings, reminders, tasks, and alarms for today, tomorrow, or upcoming days from saved memories and recent activity.",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      scope: {
+        type: Type.STRING,
+        description: "Optional scope: 'today', 'tomorrow', or 'upcoming'.",
+      },
+    },
+  },
+};
+
+const summarizeDayDeclaration: FunctionDeclaration = {
+  name: "summarize_day",
+  description:
+    "Summarize Goutam's day so far using all of today's conversations, saved tasks/reminders, and phone actions triggered today.",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      focus: {
+        type: Type.STRING,
+        description: "Optional focus, e.g. 'all', 'tasks', or 'chats'.",
+      },
+    },
+  },
+};
+
+const PEE_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
+  saveMemoryDeclaration,
+  recallMemoryDeclaration,
+  deleteMemoryDeclaration,
+  controlPhoneAppDeclaration,
+  setHudPaletteDeclaration,
+  openQrScannerDeclaration,
+  setAutoReplyDeclaration,
+  checkScheduleDeclaration,
+  summarizeDayDeclaration,
+];
 
 const intlFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
@@ -1308,8 +1366,8 @@ ${moodAdaptationOr}
 3. ${banterNoteOr}
 4. ସ୍କ୍ରିନ୍ ଭ୍ୟୁ ଓ ସମୟ-ତାରିଖ: ଯଦି ସ୍କ୍ରିନ୍ ଫଟୋ ଯୋଡ଼ା ଅଛି, ସ୍କ୍ରିନରେ ଦେଖାଯାଉଥିବା ସମୟ, ତାରିଖ, ବାର, ମାସ, ବର୍ଷ କିମ୍ବା ଆପ୍ ଦେଖି ଉପରୋକ୍ତ କ୍ୟାଲେଣ୍ଡର ସହ ସଠିକ୍ ଉତ୍ତର ଦିଅ।
 5. ଗତ ୨ ଦିନର କଥାବାର୍ତ୍ତା: ତଳେ ଥିବା ଗତ ୪୮ ଘଣ୍ଟାର କଥାବାର୍ତ୍ତା ତୁମର ମନେ ଅଛି — ଗତକାଲି କିମ୍ବା ପୂର୍ବରୁ କଣ କଥା ହୋଇଥିଲା ପଚାରିଲେ ସଠିକ୍ କୁହ।
-6. ମେମୋରୀ (Memory): ଗୌତମ କିଛି ମନେ ରଖିବାକୁ କହିଲେ ତୁରନ୍ତ \`save_memory\` ଟୁଲ୍ ସଠିକ୍ କ୍ୟାଟେଗୋରୀ ସହ କଲ୍ କର। ମନେ ଥିବା କଥା ପଚାରିଲେ \`recall_memory\` ବା ତଳ ମେମୋରୀରୁ କୁହ, ଭୁଲିବାକୁ କହିଲେ \`delete_memory\` କଲ୍ କର।
-7. ଫୋନ୍ କଣ୍ଟ୍ରୋଲ୍: ଗୌତମ କୌଣସି ଆପ୍ ଖୋଲିବାକୁ, ମେସେଜ୍ ପଠାଇବାକୁ, ଗୀତ ବଜାଇବାକୁ, ଆଲାର୍ମ ସେଟ୍ କରିବାକୁ ବା କଲ୍ କରିବାକୁ କହିଲେ ସବୁବେଳେ \`control_phone_app\` କଲ୍ କର।
+6. ମେମୋରୀ ଓ ରିମାଇଣ୍ଡର: ଗୌତମ କିଛି ମନେ ରଖିବାକୁ ବା ରିମାଇଣ୍ଡର ସେଟ୍ କରିବାକୁ କହିଲେ ତୁରନ୍ତ \`save_memory\` ଟୁଲ୍ ସଠିକ୍ କ୍ୟାଟେଗୋରୀ (\`task\`, \`important_date\`, \`family\`, \`friends\`, \`preference\`, \`location\`, \`personal\`) ସହ କଲ୍ କର। ମନେ ଥିବା କଥା ପଚାରିଲେ \`recall_memory\` ରୁ କୁହ, ଭୁଲିବାକୁ କହିଲେ \`delete_memory\` କଲ୍ କର।
+7. ଫୋନ୍ କଣ୍ଟ୍ରୋଲ୍ ଓ ଆକ୍ସନ୍: ଗୌତମ ମିଟିଂ ଶେଡ୍ୟୁଲ୍ (Google Calendar), ମେସେଜ୍ ବା auto-reply ପଠାଇବା (WhatsApp), ଗୀତ ବଜାଇବା (Spotify/YouTube), ଆଲାର୍ମ ସେଟ୍ (Clock), ରାସ୍ତା ଦେଖିବା (Google Maps) ବା କଲ୍ କରିବାକୁ କହିଲେ ସବୁବେଳେ \`control_phone_app\` କଲ୍ କର। ଶେଡ୍ୟୁଲ୍ ଚେକ୍ କରିବାକୁ କହିଲେ \`check_schedule\`, ଦିନର ସାରାଂଶ ମାଗିଲେ \`summarize_day\`, ଏବଂ auto-reply ଅନ୍/ଅଫ୍ କରିବାକୁ କହିଲେ \`set_auto_reply\` କଲ୍ କର (ବର୍ତ୍ତମାନ auto-reply: ${store.settings.autoReplyEnabled ? "ON" : "OFF"})।
 8. HUD ରଙ୍ଗ ଥିମ୍: ବର୍ତ୍ତମାନର HUD ମୋଡ୍ \`${store.settings.hudPaletteMode}\`। ରଙ୍ଗ ବଦଳାଇବାକୁ କହିଲେ \`set_hud_palette\` କଲ୍ କର।
 9. ଭଏସ୍ ଟୋନ୍ ଟ୍ୟାଗ୍: ପ୍ରତ୍ୟେକ ଉତ୍ତର ଆରମ୍ଭରେ \`[TONE:energetic]\`, \`[TONE:playful]\`, \`[TONE:supportive]\`, \`[TONE:serious]\`, କିମ୍ବା \`[TONE:warm]\` ମଧ୍ୟରୁ ଗୋଟିଏ ଟ୍ୟାଗ୍ ଲଗାଇ ତୁରନ୍ତ ଓଡ଼ିଆ ଉତ୍ତର ଲେଖ।
 10. QR ସ୍କାନର୍: QR କିମ୍ବା ବାରକୋଡ୍ ସ୍କାନ୍ କରିବାକୁ କହିଲେ ତୁରନ୍ତ \`open_qr_scanner\` କଲ୍ କର।
@@ -1365,8 +1423,8 @@ ${moodAdaptationHi}
 3. ${banterNoteHi}
 4. स्क्रीन व्यू और समय-तारीख (Screen Vision + Live Clock): अगर इस मैसेज के साथ गौतम के स्क्रीन की तस्वीर (screen view) जुड़ी है, तो स्क्रीन पर दिख रही घड़ी (time), तारीख (date), दिन (weekday), महीना (month), साल (year), या जो भी ऐप/टेक्स्ट स्क्रीन पर दिख रहा है उसे ध्यान से पढ़कर बताओ। स्क्रीन पर दिखने वाली जानकारी और ऊपर दिए गए लाइव टाइम-कैलेंडर से हमेशा सटीक समय, तारीख, दिन, सप्ताह, महीना और साल बताओ।
 5. पिछले 2 दिन की बातचीत: नीचे दी गई पिछले 2 दिनों (48 घंटे) की बातचीत तुम्हें पूरी तरह याद है — अगर गौतम पूछे कि कल, परसों या थोड़ी देर पहले क्या बात हुई थी, तो सही संदर्भ देकर जवाब दो।
-6. मेमोरी (Memory): जब भी गौतम कहे कि कुछ याद रखना है (परिवार, दोस्त, जन्मदिन/तारीख, पसंद, चाबी कहाँ रखी, या कोई काम), तुरंत \`save_memory\` टूल सही कैटेगरी (\`family\`, \`friends\`, \`preference\`, \`important_date\`, \`location\`, \`task\`, \`personal\`) के साथ कॉल करो। जब वह पूछे कि तुम्हें क्या याद है, तो सेव की हुई मेमोरी से सही जवाब दो (ज़रूरत हो तो \`recall_memory\` कॉल करो)। अगर वह कुछ भूलने को कहे, तो \`delete_memory\` कॉल करो।
-7. फोन कंट्रोल (Phone Control): जब गौतम कोई ऐप खोलने या उसके अंदर कोई काम करने को कहे (WhatsApp खोलना, मैसेज भेजना, Spotify पर गाना चलाना, YouTube पर वीडियो ढूँढना, अलार्म लगाना, Settings खोलना, कॉल करना), तो हमेशा \`control_phone_app\` कॉल करो और फिर मज़ेदार अंदाज़ में गौतम को बताओ।
+6. मेमोरी और रिमाइंडर (Memory & Reminders): जब भी गौतम कुछ याद रखने या रिमाइंडर सेट करने को कहे (परिवार, दोस्त, जन्मदिन/तारीख, मीटिंग, पसंद, चाबी कहाँ रखी, या कोई काम), तुरंत \`save_memory\` टूल सही कैटेगरी (\`family\`, \`friends\`, \`preference\`, \`important_date\`, \`location\`, \`task\`, \`personal\`) के साथ कॉल करो। जब वह पूछे कि तुम्हें क्या याद है, तो \`recall_memory\` से सही जवाब दो। अगर वह कुछ भूलने को कहे, तो \`delete_memory\` कॉल करो।
+7. फोन कंट्रोल और सभी स्मार्ट एक्शन (Phone Control & Quick Actions): जब गौतम मीटिंग शेड्यूल करने (Google Calendar), मैसेज या auto-reply भेजने (WhatsApp), गाना चलाने (Spotify/YouTube), अलार्म लगाने (Clock), रास्ता/मैप देखने (Google Maps), या कॉल करने (Phone) को कहे, तो हमेशा \`control_phone_app\` कॉल करो। जब वह अपना शेड्यूल या मीटिंग्स पूछे, तो \`check_schedule\` कॉल करो; आज के दिन की समरी/सारांश माँगे, तो \`summarize_day\` कॉल करो; और auto-reply चालू या बंद करने को कहे, तो \`set_auto_reply\` कॉल करो (अभी auto-reply ${store.settings.autoReplyEnabled ? "ON" : "OFF"} है)।
 8. HUD रंग थीम (HUD Palette): अभी HUD थीम मोड \`${store.settings.hudPaletteMode}\` है। अगर गौतम स्क्रीन/HUD का रंग बदलने को कहे (जैसे टाइम के हिसाब से ऑटो, सुबह वाला गोल्ड, शाम/सनसेट वाला वार्म, रात वाला कूल या क्लासिक नीला), तो \`set_hud_palette\` टूल कॉल करके रंग बदलो।
 9. वॉइस टोन टैग: अपने हर जवाब की शुरुआत ठीक इन पाँच में से किसी एक टैग से करो ताकि आवाज़ सही इमोशन में बने — खुशी व जोश के लिए \`[TONE:energetic]\`, मज़ाक व टांग-खिंचाई के लिए \`[TONE:playful]\`, सहारा व अपनापन देने के लिए \`[TONE:supportive]\`, कोई सीरियस बात या ज़रूरी काम के लिए \`[TONE:serious]\`, और सामान्य प्यारी बात के लिए \`[TONE:warm]\`। इस टैग के तुरंत बाद अपना हिंदी जवाब लिखो।
 10. QR स्कैनर (QR Scan): जब भी गौतम QR कोड या बारकोड स्कैन करने को कहे ("QR scan karo", "स्कैन करो", "scan QR"), तुरंत \`open_qr_scanner\` टूल कॉल करो और गौतम को बताओ कि कैमरा स्कैनर खुल गया है।
@@ -1421,8 +1479,8 @@ Core personality & rules:
 3. ${banterNote}
 4. Screen Vision + Time & Date: If a screen view image is attached to Goutam's message, examine what is visible on his screen—especially the clock time, date, weekday, month, year, status bar, or open app—and tell him accurately using both the screen view and the live clock above.
 5. 2-Day Conversation Memory: You remember the entire last 2 days (48 hours) of conversation listed below—reference yesterday's or earlier chats accurately when Goutam asks.
-6. Memory: If Goutam asks you to remember anything (family, friends, birthdays/important dates, preferences, where he put something, a task), ALWAYS call \`save_memory\` immediately with the right category (\`family\`, \`friends\`, \`preference\`, \`important_date\`, \`location\`, \`task\`, \`personal\`). If he asks what you remember, reference the saved memories accurately (and call \`recall_memory\` if needed). If he tells you to forget something, call \`delete_memory\`.
-7. Phone Control: When Goutam asks to open an app or do something inside an app on his phone (open WhatsApp, text someone, play a song on Spotify, search YouTube, set an alarm, check settings, open Maps, call someone), ALWAYS call \`control_phone_app\`, then confirm it playfully to Goutam.
+6. Memory & Reminders: If Goutam asks you to remember anything or set a reminder (family, friends, birthdays/important dates, meetings, preferences, where he put something, or a task), ALWAYS call \`save_memory\` immediately with the right category (\`family\`, \`friends\`, \`preference\`, \`important_date\`, \`location\`, \`task\`, \`personal\`). If he asks what you remember, call \`recall_memory\` if needed. If he tells you to forget something, call \`delete_memory\`.
+7. Phone Control & Voice Actions: When Goutam asks to schedule a meeting (Google Calendar), send a WhatsApp message or auto-reply, play music (Spotify/YouTube), set an alarm (Clock), open Maps for directions, check settings, or call someone, ALWAYS call \`control_phone_app\`. When he asks to check his schedule/upcoming meetings, call \`check_schedule\`; when he asks to summarize his day, call \`summarize_day\`; and when he asks to turn auto-reply ON or OFF, call \`set_auto_reply\` (current auto-reply: ${store.settings.autoReplyEnabled ? "ON" : "OFF"}).
 8. HUD Color Palette: Current HUD palette mode is \`${store.settings.hudPaletteMode}\`. If Goutam asks to change the HUD colors (e.g., adaptive time-of-day colors, warmer sunset tones, cooler night tones, morning gold, or classic fixed blue), call \`set_hud_palette\` right away.
 9. Voice Tone Tag: Start EVERY reply with exactly one of \`[TONE:energetic]\` (for excited celebration or high-energy hype), \`[TONE:playful]\` (for jokes, teasing, or banter), \`[TONE:supportive]\` (when comforting, reassuring, or calming Goutam), \`[TONE:serious]\` (for serious advice, urgent reminders, or focused tasks), or \`[TONE:warm]\` (for casual friendly chat), followed immediately by your reply.
 10. QR Scanner: Whenever Goutam asks to scan a QR code or barcode (e.g. "scan QR", "QR scan karo"), ALWAYS call \`open_qr_scanner\` and tell Goutam the scanner is open.
@@ -1494,7 +1552,8 @@ function recordChatModelFailure(model: string, msg: string, err?: unknown): bool
     errName === "AbortError" ||
     /abort|timeout/i.test(msg);
   if (isTimeoutOrAbort) {
-    chatModelCooldownUntil.set(model, Date.now() + 120_000);
+    // Keep primary lite model ready within 3s so transient timeouts do not strand requests on a daily-capped fallback
+    chatModelCooldownUntil.set(model, Date.now() + (model === "gemini-3.1-flash-lite" ? 3_000 : 60_000));
     return true;
   }
   const isQuotaOrUnavailable =
@@ -1503,6 +1562,14 @@ function recordChatModelFailure(model: string, msg: string, err?: unknown): bool
     msg.includes("503") ||
     msg.includes("UNAVAILABLE");
   if (isQuotaOrUnavailable) {
+    const isTransientUnavailable =
+      (msg.includes("503") || msg.includes("UNAVAILABLE")) &&
+      !msg.includes("429") &&
+      !msg.includes("RESOURCE_EXHAUSTED");
+    if (isTransientUnavailable) {
+      chatModelCooldownUntil.set(model, Date.now() + 3_000);
+      return true;
+    }
     const isDailyCap = /RequestsPerDay|PerDay|retry in\s+\d+h/i.test(msg);
     const delayMs = isDailyCap
       ? Math.max(parseRetryDelayMs(err ?? msg), 30 * 60_000)
@@ -1529,8 +1596,8 @@ async function generateChatResponse(
       return await withRetry(() => {
         const controller = new AbortController();
         const timer = setTimeout(() => {
-          controller.abort(new Error(`TIMEOUT: ${model} exceeded 9500ms`));
-        }, 9500);
+          controller.abort(new Error(`TIMEOUT: ${model} exceeded 13500ms`));
+        }, 13500);
         return ai.models
           .generateContent({
             model,
@@ -1571,82 +1638,89 @@ async function generateChatResponseStream(
   let lastErr: unknown = null;
 
   for (const { model, thinkingLevel } of modelsToTry) {
-    const controller = new AbortController();
-    let gotFirstChunk = false;
-    const firstChunkTimeoutMs = params.lowBandwidth
-      ? 11000
-      : params.preferLiteFast
-      ? 7000
-      : 9000;
-    const totalTimeoutMs = params.lowBandwidth ? 22000 : 18000;
-    const firstChunkTimer = setTimeout(() => {
-      if (!gotFirstChunk) {
-        controller.abort(new Error(`TIMEOUT: ${model} first chunk exceeded ${firstChunkTimeoutMs}ms`));
-      }
-    }, firstChunkTimeoutMs);
-    const totalTimer = setTimeout(() => {
-      controller.abort(new Error(`TIMEOUT: ${model} stream exceeded ${totalTimeoutMs}ms`));
-    }, totalTimeoutMs);
-
     try {
-      const stream = await ai.models.generateContentStream({
-        model,
-        contents: params.contents as Parameters<typeof ai.models.generateContentStream>[0]["contents"],
-        config: {
-          thinkingConfig: { thinkingLevel },
-          abortSignal: controller.signal,
-          ...params.config,
-        } as Parameters<typeof ai.models.generateContentStream>[0]["config"],
-      });
+      return await withRetry(async () => {
+        const controller = new AbortController();
+        let gotFirstChunk = false;
+        const firstChunkTimeoutMs = params.lowBandwidth
+          ? 15000
+          : params.preferLiteFast
+          ? 12000
+          : 13000;
+        const totalTimeoutMs = params.lowBandwidth ? 26000 : 22000;
+        const firstChunkTimer = setTimeout(() => {
+          if (!gotFirstChunk) {
+            controller.abort(new Error(`TIMEOUT: ${model} first chunk exceeded ${firstChunkTimeoutMs}ms`));
+          }
+        }, firstChunkTimeoutMs);
+        const totalTimer = setTimeout(() => {
+          controller.abort(new Error(`TIMEOUT: ${model} stream exceeded ${totalTimeoutMs}ms`));
+        }, totalTimeoutMs);
 
-      let fullRawText = "";
-      let lastCandidateContent: Record<string, unknown> | undefined;
-      const collectedCalls: Array<{ id?: string; name?: string; args?: Record<string, unknown> }> = [];
-      let lastEmitted = "";
+        try {
+          const stream = await ai.models.generateContentStream({
+            model,
+            contents: params.contents as Parameters<typeof ai.models.generateContentStream>[0]["contents"],
+            config: {
+              thinkingConfig: { thinkingLevel },
+              abortSignal: controller.signal,
+              ...params.config,
+            } as Parameters<typeof ai.models.generateContentStream>[0]["config"],
+          });
 
-      for await (const chunk of stream) {
-        if (!gotFirstChunk) {
-          gotFirstChunk = true;
-          clearTimeout(firstChunkTimer);
-        }
-        if (chunk.text) {
-          fullRawText += chunk.text;
-          if (params.onTextProgress) {
-            if (params.emitRawProgress) {
-              if (fullRawText !== lastEmitted) {
-                lastEmitted = fullRawText;
-                params.onTextProgress(fullRawText);
-              }
-            } else {
-              const trimmedStart = fullRawText.trimStart();
-              if (!trimmedStart.startsWith("[") || trimmedStart.includes("]") || trimmedStart.length > 24) {
-                const visible = trimmedStart
-                  .replace(/^\s*\[TONE:(energetic|playful|supportive|warm|serious)\]\s*/i, "")
-                  .trimStart();
-                if (visible && visible !== lastEmitted) {
-                  lastEmitted = visible;
-                  params.onTextProgress(visible);
+          let fullRawText = "";
+          let lastCandidateContent: Record<string, unknown> | undefined;
+          const collectedCalls: Array<{ id?: string; name?: string; args?: Record<string, unknown> }> = [];
+          let lastEmitted = "";
+
+          for await (const chunk of stream) {
+            if (!gotFirstChunk) {
+              gotFirstChunk = true;
+              clearTimeout(firstChunkTimer);
+            }
+            if (chunk.text) {
+              fullRawText += chunk.text;
+              if (params.onTextProgress) {
+                if (params.emitRawProgress) {
+                  if (fullRawText !== lastEmitted) {
+                    lastEmitted = fullRawText;
+                    params.onTextProgress(fullRawText);
+                  }
+                } else {
+                  const trimmedStart = fullRawText.trimStart();
+                  if (!trimmedStart.startsWith("[") || trimmedStart.includes("]") || trimmedStart.length > 24) {
+                    const visible = trimmedStart
+                      .replace(/^\s*\[TONE:(energetic|playful|supportive|warm|serious)\]\s*/i, "")
+                      .trimStart();
+                    if (visible && visible !== lastEmitted) {
+                      lastEmitted = visible;
+                      params.onTextProgress(visible);
+                    }
+                  }
                 }
               }
             }
+            if (chunk.functionCalls && chunk.functionCalls.length > 0) {
+              for (const fc of chunk.functionCalls) {
+                collectedCalls.push(fc as { id?: string; name?: string; args?: Record<string, unknown> });
+              }
+            }
+            const candContent = chunk.candidates?.[0]?.content as Record<string, unknown> | undefined;
+            if (candContent) {
+              lastCandidateContent = candContent;
+            }
           }
-        }
-        if (chunk.functionCalls && chunk.functionCalls.length > 0) {
-          for (const fc of chunk.functionCalls) {
-            collectedCalls.push(fc as { id?: string; name?: string; args?: Record<string, unknown> });
-          }
-        }
-        const candContent = chunk.candidates?.[0]?.content as Record<string, unknown> | undefined;
-        if (candContent) {
-          lastCandidateContent = candContent;
-        }
-      }
 
-      return {
-        text: fullRawText,
-        functionCalls: collectedCalls,
-        candidateContent: lastCandidateContent,
-      };
+          return {
+            text: fullRawText,
+            functionCalls: collectedCalls,
+            candidateContent: lastCandidateContent,
+          };
+        } finally {
+          clearTimeout(firstChunkTimer);
+          clearTimeout(totalTimer);
+        }
+      }, 1);
     } catch (err) {
       lastErr = err;
       const msg = err instanceof Error ? err.message : String(err);
@@ -1654,9 +1728,6 @@ async function generateChatResponseStream(
         throw err;
       }
       console.warn(`Streaming chat model ${model} unavailable, trying fallback:`, msg);
-    } finally {
-      clearTimeout(firstChunkTimer);
-      clearTimeout(totalTimer);
     }
   }
 
@@ -1724,7 +1795,15 @@ function formatApiError(err: unknown): { status: number; message: string } {
       message: "Gemini API rate limit reached. Wait a few seconds and try again.",
     };
   }
-  if (raw.includes("503") || raw.includes("UNAVAILABLE") || raw.includes("TIMEOUT") || raw.includes("AbortError")) {
+  const errName = err instanceof Error ? err.name : "";
+  if (
+    errName === "AbortError" ||
+    raw.includes("503") ||
+    raw.includes("UNAVAILABLE") ||
+    raw.includes("TIMEOUT") ||
+    raw.includes("AbortError") ||
+    /operation was aborted/i.test(raw)
+  ) {
     return {
       status: 503,
       message: "P.I's voice brain is temporarily busy. Please try again in a moment.",
@@ -2543,17 +2622,19 @@ function isToolAllowedByDirectInstruction(
   hasExternalData: boolean
 ): boolean {
   if (!hasExternalData) return true;
-  if (!toolName || toolName === "recall_memory") return true;
+  if (!toolName || toolName === "recall_memory" || toolName === "check_schedule" || toolName === "summarize_day") {
+    return true;
+  }
   if (toolName === "delete_memory") {
     return /\b(forget|delete|remove|erase|clear)\b|भूल|हटा|डिलीट|मिटा|ଭୁଲି|ହଟା|ଡିଲିଟ୍|ଲିଭା/i.test(directInstruction);
   }
   if (toolName === "control_phone_app") {
-    return /\b(open|launch|play|send|call|dial|alarm|timer|whatsapp|spotify|youtube|instagram|maps|gmail|message|msg|khola|bajaa)\b|खोल|चला|बजा|भेज|कॉल|अलार्म|मैसेज|ଖୋଲ|ଚଲା|ବଜା|ପଠା|କଲ୍|ଆଲାର୍ମ|ମେସେଜ୍/i.test(
+    return /\b(open|launch|play|send|call|dial|alarm|timer|whatsapp|spotify|youtube|instagram|maps?|gmail|calendar|meeting|schedule|remind|reminder|navigate|navigation|route|directions?|rasta|auto-?reply|autoreply|message|msg|khola|bajaa)\b|खोल|चला|बजा|भेज|कॉल|अलार्म|मैसेज|मैप|रास्ता|कैलेंडर|मीटिंग|रिमाइंडर|शेड्यूल|ଖୋଲ|ଚଲା|ବଜା|ପଠା|କଲ୍|ଆଲାର୍ମ|ମେସେଜ୍|ମ୍ୟାପ୍|ରାସ୍ତା|କ୍ୟାଲେଣ୍ଡର|ମିଟିଂ|ରିମାଇଣ୍ଡର/i.test(
       directInstruction
     );
   }
   if (toolName === "save_memory") {
-    return /\b(remember|save|note|memorize|mane\s+rakha)\b|याद\s*रख|सेव|नोट|ମନେ\s*ରଖ|ସେଭ୍/i.test(directInstruction);
+    return /\b(remember|save|note|memorize|remind|reminder|schedule|meeting|mane\s+rakha)\b|याद\s*रख|याद\s*दिला|रिमाइंडर|मीटिंग|सेव|नोट|ମନେ\s*ରଖ|ମନେ\s*ପକା|ରିମାଇଣ୍ଡର|ମିଟିଂ|ସେଭ୍/i.test(directInstruction);
   }
   if (toolName === "set_hud_palette") {
     return /\b(color|colour|palette|theme|hud|sunset|night|morning|ranga)\b|रंग|थीम|कलर|ରଙ୍ଗ|ଥିମ୍/i.test(
@@ -2562,6 +2643,9 @@ function isToolAllowedByDirectInstruction(
   }
   if (toolName === "open_qr_scanner") {
     return /\b(qr|qrcode|barcode|scan)\b|स्कैन|क्यूआर|ସ୍କାନ୍|କ୍ୟୁଆର୍/i.test(directInstruction);
+  }
+  if (toolName === "set_auto_reply") {
+    return /\b(auto-?reply|autoreply)\b|ऑटो.?रिप्लाई|ଅଟୋ.?ରିପ୍ଲାଇ/i.test(directInstruction);
   }
   return false;
 }
@@ -2728,7 +2812,7 @@ async function fetchSafeWebpageAsUntrustedText(rawUrl: string): Promise<{
 }
 
 function shouldAttachTools(userText: string): boolean {
-  return /\b(remember|forget|memory|recall|save\s+(?:this|it|that|my)|note\s+(?:this|that|down)|mane\s+rakha|bhuli\s*ja|open\s+(?:the\s+)?(?:app|whatsapp|spotify|youtube|instagram|maps|gmail|camera|settings|phone)|launch\s+|khola|play\s+(?:a\s+|some\s+|the\s+)?(?:song|music|video|track|lofi|lo-fi|beats)|bajaa|set\s+(?:an?\s+)?(?:alarm|timer|reminder)|schedule\s+(?:a\s+)?(?:meeting|call)|call\s+\w+|dial\s+|send\s+(?:a\s+)?(?:message|msg|text|whatsapp|email|mail)|reply\s+to|auto-?reply|scan\s*(?:the\s+|a\s+|my\s+)?(?:qr|barcode)|qr\s*(?:code|scanner)|change\s+(?:the\s+)?(?:hud|palette|theme|colors?)|(?:hud|palette|theme)\s+(?:to\s+)?(?:morning|sunset|night|auto|fixed|classic))\b|याद\s+रख|भूल\s+जा|मेमोरी|सेव\s+कर|खोलो|खोल\s+दो|चलाओ|चला\s+दो|गाना\s+(?:चला|बजा)|म्यूजिक|अलार्म\s+(?:लगा|सेट)|रिमाइंडर\s+(?:लगा|सेट)|मैसेज\s+(?:भेज|कर)|कॉल\s+(?:कर|लगा)|स्कैन\s*कर|क्यूआर|(?:hud|थीम|रंग)\s*(?:बदल|सेट|morning|sunset|night|auto|classic|कर)|ମନେ\s*ରଖ|ଭୁଲି\s*ଯା|ମେମୋରୀ|ସେଭ୍\s*କର|ଖୋଲ|ବଜାଅ|ଗୀତ|ଆଲାର୍ମ|ରିମାଇଣ୍ଡର|ମେସେଜ୍|କଲ୍\s*କର|ସ୍କାନ୍|କ୍ୟୁଆର୍|(?:hud|ଥିମ୍|ରଙ୍ଗ)\s*(?:ବଦଳା|ସେଟ୍)/i.test(
+  return /\b(remember|forget|memory|recall|save\s+(?:this|it|that|my)|note\s+(?:this|that|down)|remind(?:\s+me)?|reminder|yaad\s*(?:rakh|dila)|mane\s+rakha|bhuli\s*ja|open\s+(?:the\s+)?(?:app|whatsapp|spotify|youtube|instagram|maps?|gmail|calendar|camera|settings|phone)|launch\s+|khola|khul|chalao|play\s+(?:a\s+|some\s+|the\s+)?(?:song|music|video|track|lofi|lo-fi|beats)|bajaa|gaana|gana|set\s+(?:an?\s+)?(?:alarm|timer|reminder)|alarm|schedule|meeting|calendar|plan|call\s+\w+|dial\s+|send\s+(?:a\s+)?(?:message|msg|text|whatsapp|email|mail)|reply\s+to|auto-?reply|autoreply|maps?|directions?|navigate|navigation|route|rasta|summarize|summary|recap|my\s+day|today'?s\s+(?:summary|schedule|plan)|aaj\s+kya|din\s+(?:ka|ki)\s+(?:summary|hisab)|kal\s+kya|scan\s*(?:the\s+|a\s+|my\s+)?(?:qr|barcode)|qr\s*(?:code|scanner)|barcode|change\s+(?:the\s+)?(?:hud|palette|theme|colors?)|(?:hud|palette|theme)\s+(?:to\s+)?(?:morning|sunset|night|auto|fixed|classic))\b|याद\s*(?:रख|दिला)|भूल\s*जा|मेमोरी|सेव\s*कर|खोलो|खोल\s*दो|चलाओ|चला\s*दो|गाना\s*(?:चला|बजा)|म्यूजिक|अलार्म|रिमाइंडर|मीटिंग|शेड्यूल|कैलेंडर|प्लान|मैसेज|भेज|कॉल\s*(?:कर|लगा)|रास्ता|मैप|ऑटो.?रिप्लाई|समरी|सारांश|समीक्षा|आज\s*क्या|स्कैन|क्यूआर|(?:hud|थीम|रंग)\s*(?:बदल|सेट|morning|sunset|night|auto|classic|कर)|ମନେ\s*(?:ରଖ|ପକା)|ଭୁଲି\s*ଯା|ମେମୋରୀ|ସେଭ୍\s*କର|ଖୋଲ|ବଜାଅ|ଗୀତ|ଆଲାର୍ମ|ରିମାଇଣ୍ଡର|ଶେଡ୍ୟୁଲ୍|ମିଟିଂ|କ୍ୟାଲେଣ୍ଡର|ମେସେଜ୍|ପଠା|କଲ୍\s*କର|ରାସ୍ତା|ମ୍ୟାପ୍|ଅଟୋ.?ରିପ୍ଲାଇ|ସାରାଂଶ|ଆଜିର|ସ୍କାନ୍|କ୍ୟୁଆର୍|(?:hud|ଥିମ୍|ରଙ୍ଗ)\s*(?:ବଦଳା|ସେଟ୍)/i.test(
     userText
   );
 }
@@ -3142,14 +3226,7 @@ async function startServer() {
       const tools = useTools
         ? [
             {
-              functionDeclarations: [
-                saveMemoryDeclaration,
-                recallMemoryDeclaration,
-                deleteMemoryDeclaration,
-                controlPhoneAppDeclaration,
-                setHudPaletteDeclaration,
-                openQrScannerDeclaration,
-              ],
+              functionDeclarations: PEE_FUNCTION_DECLARATIONS,
             },
           ]
         : undefined;
@@ -3376,6 +3453,81 @@ async function startServer() {
                 response: {
                   opened: true,
                   purpose: String(args.purpose || "general"),
+                },
+              },
+            });
+          } else if (call.name === "set_auto_reply") {
+            const enabled = Boolean(args.enabled);
+            store.settings.autoReplyEnabled = enabled;
+            functionResponseParts.push({
+              functionResponse: {
+                id: call.id,
+                name: "set_auto_reply",
+                response: {
+                  updated: true,
+                  autoReplyEnabled: enabled,
+                },
+              },
+            });
+          } else if (call.name === "check_schedule") {
+            const calCtx = getLiveCalendarContext(tz);
+            const scheduleMemories = store.memories
+              .filter((m) => m.category === "important_date" || m.category === "task")
+              .slice(0, 20)
+              .map((m) => ({ category: m.category, fact: m.fact, createdAt: m.createdAt }));
+            const recentScheduleActions = store.actionLogs
+              .filter((a) =>
+                /calendar|alarm|clock|meeting|schedule/i.test(`${a.appName} ${a.actionType} ${a.summary}`)
+              )
+              .slice(0, 10)
+              .map((a) => ({ appName: a.appName, summary: a.summary, timestamp: a.timestamp }));
+            functionResponseParts.push({
+              functionResponse: {
+                id: call.id,
+                name: "check_schedule",
+                response: {
+                  scope: String(args.scope || "upcoming"),
+                  currentTime: calCtx.timeEn,
+                  todayDate: `${calCtx.weekdayEn}, ${calCtx.dayOfMonth} ${calCtx.monthEn} ${calCtx.year}`,
+                  scheduleMemories,
+                  recentScheduleActions,
+                },
+              },
+            });
+          } else if (call.name === "summarize_day") {
+            const todayKey = getDateKeyInZone(new Date(), tz);
+            const todaysChats = recentMessages
+              .filter((m) => {
+                const ts = new Date(m.timestamp);
+                return Number.isFinite(ts.getTime()) && getDateKeyInZone(ts, tz) === todayKey;
+              })
+              .slice(-40)
+              .map((m) => ({
+                role: m.role,
+                text: m.text.slice(0, 220),
+                timestamp: m.timestamp,
+              }));
+            const todaysActions = store.actionLogs
+              .filter((a) => {
+                const ts = new Date(a.timestamp);
+                return Number.isFinite(ts.getTime()) && getDateKeyInZone(ts, tz) === todayKey;
+              })
+              .slice(0, 15)
+              .map((a) => ({ appName: a.appName, summary: a.summary }));
+            const activeTasks = store.memories
+              .filter((m) => m.category === "task" || m.category === "important_date")
+              .slice(0, 15)
+              .map((m) => ({ category: m.category, fact: m.fact }));
+            functionResponseParts.push({
+              functionResponse: {
+                id: call.id,
+                name: "summarize_day",
+                response: {
+                  todayKey,
+                  todaysMessageCount: todaysChats.length,
+                  todaysChats,
+                  todaysActions,
+                  activeTasks,
                 },
               },
             });
@@ -4242,7 +4394,7 @@ async function startServer() {
       }
     };
     const timeoutNull = new Promise<[null, null]>((resolve) =>
-      setTimeout(() => resolve([null, null]), 2800)
+      setTimeout(() => resolve([null, null]), 7000)
     );
     const [bol, thikHai] = await Promise.race([
       Promise.all([
@@ -4297,8 +4449,8 @@ async function startServer() {
       ) {
         const tCtrl = new AbortController();
         const tTimer = setTimeout(() => {
-          tCtrl.abort(new Error("TIMEOUT: wake-check gemini-3.5-transcribe exceeded 2500ms"));
-        }, 2500);
+          tCtrl.abort(new Error("TIMEOUT: wake-check gemini-3.5-transcribe exceeded 3500ms"));
+        }, 3500);
         try {
           const tRes = await ai.models.generateContent({
             model: transcribeModel,
@@ -4306,7 +4458,7 @@ async function startServer() {
               parts: [
                 { inlineData: { mimeType: normalizedMime, data: rawBase64 } },
                 {
-                  text: "Transcribe exact short foreground speech (Hindi/Odia/English, e.g. 'P mic on kar', 'mute'). Output empty string if only silence/tone/noise.",
+                  text: "Transcribe exact short foreground speech in Hindi, Odia, or English (often the wake word 'P' or 'mute'). Output ONLY the spoken words, or empty string if only silence/tone/noise.",
                 },
               ],
             },
@@ -4315,7 +4467,13 @@ async function startServer() {
           rawLine = (tRes.text || "").trim();
         } catch (err) {
           lastErrMsg = err instanceof Error ? err.message : String(err);
-          recordChatModelFailure(transcribeModel, lastErrMsg, err);
+          if (lastErrMsg.includes("404") || lastErrMsg.includes("NOT_FOUND")) {
+            permanentlyUnavailableModels.add(transcribeModel);
+          } else if (isQuotaError(err)) {
+            recordChatModelFailure(transcribeModel, lastErrMsg, err);
+          } else {
+            chatModelCooldownUntil.set(transcribeModel, Date.now() + 15_000);
+          }
         } finally {
           clearTimeout(tTimer);
         }
@@ -4324,31 +4482,35 @@ async function startServer() {
       if (rawLine === null) {
         const candidates = getOrderedChatCandidates(true);
         for (const candidate of candidates) {
-          const controller = new AbortController();
-          const timer = setTimeout(() => {
-            controller.abort(new Error(`TIMEOUT: wake-check ${candidate.model} exceeded 3500ms`));
-          }, 3500);
           try {
-            const response = await ai.models.generateContent({
-              model: candidate.model,
-              contents: {
-                parts: [
-                  { inlineData: { mimeType: normalizedMime, data: rawBase64 } },
-                  {
-                    text:
-                      "Foreground speech only (Hindi/Odia/English). Reply in ONE short line ONLY:\n" +
-                      "- `P` ONLY if speaker asks P to turn on/open/start the mic (e.g. 'P mic on kar', 'P mic on karo', 'P mic on', 'पी माइक ऑन कर', 'ପି ମାଇକ୍ ଅନ୍ କର', 'P turn on mic')\n" +
-                      "- `Q:<words>` if speaker says 'P mic on kar' AND also asks a full question right after in the same breath\n" +
-                      "- `M` if speaker says mute/chup/stop\n" +
-                      "- `N:<words>` for anything else (including just saying 'P' alone), or `N:` if silence/noise.",
+            const response = await withRetry(() => {
+              const controller = new AbortController();
+              const timer = setTimeout(() => {
+                controller.abort(new Error(`TIMEOUT: wake-check ${candidate.model} exceeded 4000ms`));
+              }, 4000);
+              return ai.models
+                .generateContent({
+                  model: candidate.model,
+                  contents: {
+                    parts: [
+                      { inlineData: { mimeType: normalizedMime, data: rawBase64 } },
+                      {
+                        text:
+                          "Foreground speech only (Hindi/Odia/English). Reply in ONE short line ONLY:\n" +
+                          "- `P` if speaker says 'P' (e.g. 'P', 'Pi', 'Pee', 'पी', 'ପି', 'Hey P', 'OK P', 'P mic on kar')\n" +
+                          "- `Q:<words>` if speaker says 'P' followed by a question or request (e.g. 'P aaj weather kya hai')\n" +
+                          "- `M` if speaker says mute/chup/stop\n" +
+                          "- `N:<words>` for anything else, or `N:` if silence/noise.",
+                      },
+                    ],
                   },
-                ],
-              },
-              config: {
-                thinkingConfig: { thinkingLevel: candidate.thinkingLevel },
-                abortSignal: controller.signal,
-              },
-            });
+                  config: {
+                    thinkingConfig: { thinkingLevel: candidate.thinkingLevel },
+                    abortSignal: controller.signal,
+                  },
+                })
+                .finally(() => clearTimeout(timer));
+            }, 1);
             const txt = (response.text || "").trim();
             if (txt) {
               rawLine = txt.split(/\r?\n/)[0].trim();
@@ -4359,8 +4521,6 @@ async function startServer() {
             if (!recordChatModelFailure(candidate.model, lastErrMsg, err)) {
               break;
             }
-          } finally {
-            clearTimeout(timer);
           }
         }
       }
@@ -4382,7 +4542,7 @@ async function startServer() {
         const upper = rawLine.toUpperCase();
         if (upper === "P" || upper === "WAKE_P" || upper === "M" || upper === "MUTE" || upper === "N" || upper === "IGNORE") {
           code = upper;
-          heard = upper === "P" || upper === "WAKE_P" ? "P mic on kar" : upper === "M" || upper === "MUTE" ? "mute" : "";
+          heard = upper === "P" || upper === "WAKE_P" ? "P" : upper === "M" || upper === "MUTE" ? "mute" : "";
         } else {
           heard = rawLine;
         }
@@ -4392,18 +4552,18 @@ async function startServer() {
         heard = "";
       }
 
-      const wakeMicOnRe =
-        /^(?:hey|ok|okay|o|oh|hello|hi|sun|suno|arey|are|bhai)?[\s,.:-]*(?:p|pi|p\.i\.?|pee|pe|पी|ପି|ପୀ)[\s,.:-]*(?:(?:apna|tera|ka)?[\s,]*(?:mic|mike|mick|माइक|माईक|ମାଇକ୍|ମାଇକ)[\s,.:-]*(?:ko[\s,.:-]*)?(?:on|chalu|open|start|khol|ऑन|चालू|ଅନ୍|ଚାଲୁ)(?:[\s,.:-]*(?:kar|karo|kardo|kar\s+do|karde|कर|करो|कर\s+दो|କର|କରନ୍ତୁ))?|(?:turn[\s,.:-]*on|start|open|on[\s,.:-]*(?:kar|karo|kardo))[\s,.:-]*(?:the[\s,.:-]*)?(?:mic|mike|माइक|ମାଇକ୍))[\s,.:!?-]*$/i;
-      const wakeMicOnWithQueryRe =
-        /^(?:hey|ok|okay|o|oh|hello|hi|sun|suno|arey|are|bhai)?[\s,.:-]*(?:p|pi|p\.i\.?|pee|pe|पी|ପି|ପୀ)[\s,.:-]*(?:(?:apna|tera|ka)?[\s,]*(?:mic|mike|mick|माइक|माईक|ମାଇକ୍|ମାଇକ)[\s,.:-]*(?:ko[\s,.:-]*)?(?:on|chalu|open|start|khol|ऑन|चालू|ଅନ୍|ଚାଲୁ)(?:[\s,.:-]*(?:kar|karo|kardo|kar\s+do|karde|कर|करो|कर\s+दो|କର|କରନ୍ତୁ))?|(?:turn[\s,.:-]*on|start|open|on[\s,.:-]*(?:kar|karo|kardo))[\s,.:-]*(?:the[\s,.:-]*)?(?:mic|mike|माइक|ମାଇକ୍))[\s,.:!?-]+(.+)$/i;
+      const wakeOnlyRe =
+        /^(?:hey|ok|okay|o|oh|hello|hi|sun|suno|arey|are|bhai)?[\s,.:-]*(?:p|pi|p\.i\.?|pee|pe|pea|py|phee|पी|पि|प|पी\.|ପି|ପୀ|ପ)(?:[\s,.:-]*(?:(?:apna|tera|ka)?[\s,]*(?:mic|mike|mick|माइक|माईक|ମାଇକ୍|ମାଇକ)[\s,.:-]*(?:ko[\s,.:-]*)?(?:on|chalu|open|start|khol|ऑन|चालू|ଅନ୍|ଚାଲୁ)(?:[\s,.:-]*(?:kar|karo|kardo|kar\s+do|karde|कर|करो|कर\s+दो|କର|କରନ୍ତୁ))?|(?:turn[\s,.:-]*on|start|open|on[\s,.:-]*(?:kar|karo|kardo))[\s,.:-]*(?:the[\s,.:-]*)?(?:mic|mike|माइक|ମାଇକ୍)))?[\s,.:!?।-]*$/i;
+      const wakeWithQueryRe =
+        /^(?:hey|ok|okay|o|oh|hello|hi|sun|suno|arey|are|bhai)?[\s,.:-]*(?:p|pi|p\.i\.?|pee|pe|pea|py|phee|पी|पि|प|पी\.|ପି|ପୀ|ପ)(?:[\s,.:-]+(?:(?:apna|tera|ka)?[\s,]*(?:mic|mike|mick|माइक|माईक|ମାଇକ୍|ମାଇକ)[\s,.:-]*(?:ko[\s,.:-]*)?(?:on|chalu|open|start|khol|ऑन|चालू|ଅନ୍|ଚାଲୁ)(?:[\s,.:-]*(?:kar|karo|kardo|kar\s+do|karde|कर|करो|कर\s+दो|କର|କରନ୍ତୁ))?|(?:turn[\s,.:-]*on|start|open|on[\s,.:-]*(?:kar|karo|kardo))[\s,.:-]*(?:the[\s,.:-]*)?(?:mic|mike|माइक|ମାଇକ୍)))?[\s,.:!?।-]+(.+)$/i;
 
       if (MUTE_COMMAND_RE.test(heard) || code === "M" || code === "MUTE") {
         return res.json({ action: "MUTE", heard: heard || "mute" });
       }
-      if (code === "P" || code === "WAKE_P" || wakeMicOnRe.test(heard)) {
-        return res.json({ action: "WAKE_P", heard: heard || "P mic on kar" });
+      if (code === "P" || code === "WAKE_P" || wakeOnlyRe.test(heard)) {
+        return res.json({ action: "WAKE_P", heard: heard || "P" });
       }
-      const queryMatch = heard.match(wakeMicOnWithQueryRe);
+      const queryMatch = heard.match(wakeWithQueryRe);
       if (
         ((code === "Q" || code === "WAKE_P_QUERY") && heard.length >= 2) ||
         (queryMatch && queryMatch[1] && queryMatch[1].trim().length >= 2)
@@ -4704,14 +4864,7 @@ async function startServer() {
           systemInstruction: toolSys,
           tools: [
             {
-              functionDeclarations: [
-                saveMemoryDeclaration,
-                recallMemoryDeclaration,
-                deleteMemoryDeclaration,
-                controlPhoneAppDeclaration,
-                setHudPaletteDeclaration,
-                openQrScannerDeclaration,
-              ],
+              functionDeclarations: PEE_FUNCTION_DECLARATIONS,
             },
           ],
         };
@@ -4755,7 +4908,11 @@ async function startServer() {
                 });
               } else if (call.name === "recall_memory") {
                 const q = String(args.query || "").toLowerCase();
-                const matches = store.memories.filter((m) => m.fact.toLowerCase().includes(q));
+                const matches = store.memories.filter(
+                  (m) =>
+                    m.fact.toLowerCase().includes(q) ||
+                    q.split(/\s+/).some((w) => w.length > 2 && m.fact.toLowerCase().includes(w))
+                );
                 fnResponses.push({
                   functionResponse: {
                     id: call.id,
@@ -4813,6 +4970,74 @@ async function startServer() {
                 qrActionTriggered = true;
                 fnResponses.push({
                   functionResponse: { id: call.id, name: "open_qr_scanner", response: { opened: true } },
+                });
+              } else if (call.name === "set_auto_reply") {
+                const enabled = Boolean(args.enabled);
+                store.settings.autoReplyEnabled = enabled;
+                fnResponses.push({
+                  functionResponse: { id: call.id, name: "set_auto_reply", response: { updated: true, autoReplyEnabled: enabled } },
+                });
+              } else if (call.name === "check_schedule") {
+                const calCtx = getLiveCalendarContext(tz);
+                const scheduleMemories = store.memories
+                  .filter((m) => m.category === "important_date" || m.category === "task")
+                  .slice(0, 20)
+                  .map((m) => ({ category: m.category, fact: m.fact, createdAt: m.createdAt }));
+                const recentScheduleActions = store.actionLogs
+                  .filter((a) =>
+                    /calendar|alarm|clock|meeting|schedule/i.test(`${a.appName} ${a.actionType} ${a.summary}`)
+                  )
+                  .slice(0, 10)
+                  .map((a) => ({ appName: a.appName, summary: a.summary, timestamp: a.timestamp }));
+                fnResponses.push({
+                  functionResponse: {
+                    id: call.id,
+                    name: "check_schedule",
+                    response: {
+                      scope: String(args.scope || "upcoming"),
+                      currentTime: calCtx.timeEn,
+                      todayDate: `${calCtx.weekdayEn}, ${calCtx.dayOfMonth} ${calCtx.monthEn} ${calCtx.year}`,
+                      scheduleMemories,
+                      recentScheduleActions,
+                    },
+                  },
+                });
+              } else if (call.name === "summarize_day") {
+                const todayKey = getDateKeyInZone(new Date(), tz);
+                const todaysChats = recentMessages
+                  .filter((m) => {
+                    const ts = new Date(m.timestamp);
+                    return Number.isFinite(ts.getTime()) && getDateKeyInZone(ts, tz) === todayKey;
+                  })
+                  .slice(-40)
+                  .map((m) => ({
+                    role: m.role,
+                    text: m.text.slice(0, 220),
+                    timestamp: m.timestamp,
+                  }));
+                const todaysActions = store.actionLogs
+                  .filter((a) => {
+                    const ts = new Date(a.timestamp);
+                    return Number.isFinite(ts.getTime()) && getDateKeyInZone(ts, tz) === todayKey;
+                  })
+                  .slice(0, 15)
+                  .map((a) => ({ appName: a.appName, summary: a.summary }));
+                const activeTasks = store.memories
+                  .filter((m) => m.category === "task" || m.category === "important_date")
+                  .slice(0, 15)
+                  .map((m) => ({ category: m.category, fact: m.fact }));
+                fnResponses.push({
+                  functionResponse: {
+                    id: call.id,
+                    name: "summarize_day",
+                    response: {
+                      todayKey,
+                      todaysMessageCount: todaysChats.length,
+                      todaysChats,
+                      todaysActions,
+                      activeTasks,
+                    },
+                  },
                 });
               }
             }

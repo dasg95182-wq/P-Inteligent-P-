@@ -40,8 +40,8 @@ export function VoiceOrb({
     }
     if (isPaused || !isMicOpen) {
       return isListening
-        ? 'App & Mic On · Shuru karne ke liye "P mic on kar" bolein'
-        : 'App On · Starting mic — say "P mic on kar" to activate P';
+        ? 'App & Mic On · Shuru karne ke liye "P" bolein'
+        : 'App On · Starting mic — say "P" to activate P';
     }
     if (status === "speaking") {
       return activeTtsEngine === "device_tts"
@@ -60,7 +60,7 @@ export function VoiceOrb({
     (status === "speaking" || isMicOpen || (isListening && status === "listening"));
 
   return (
-    <div className="flex flex-col items-center justify-center py-6 px-4 rounded-3xl bg-[var(--hud-surface)] border border-white/8 transition-colors duration-500">
+    <div className="flex flex-col items-center justify-center py-6 px-4 rounded-[28px] liquid-glass transition-colors duration-500">
       <div className="relative flex items-center justify-center my-2">
         {isAnimating && (
           <div
@@ -74,12 +74,12 @@ export function VoiceOrb({
           onClick={onTogglePower}
           aria-pressed={isOn}
           aria-label={isOn ? "Turn App off" : "Turn App on"}
-          className={`relative z-10 flex flex-col items-center justify-center w-36 h-36 rounded-full transition-all duration-200 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hud-accent-text)] focus-visible:ring-offset-4 focus-visible:ring-offset-[var(--hud-surface)] active:scale-[0.97] ${
+          className={`relative z-10 flex flex-col items-center justify-center w-36 h-36 rounded-full transition-all duration-200 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hud-accent-text)] focus-visible:ring-offset-4 focus-visible:ring-offset-[var(--hud-bg)] active:scale-[0.97] ${
             isOn
               ? isMicOpen
-                ? "bg-[var(--hud-accent)] text-white shadow-lg border border-[var(--hud-border-accent)] hover:bg-[var(--hud-accent-hover)]"
-                : "bg-[var(--hud-accent)]/75 text-white shadow-md border border-[var(--hud-border-accent)] hover:bg-[var(--hud-accent)]"
-              : "bg-[var(--hud-surface-alt)] text-slate-200 border border-white/12 hover:brightness-110 hover:border-white/20"
+                ? "liquid-glass-accent text-white hover:brightness-110"
+                : "liquid-glass-accent opacity-85 text-white hover:opacity-100"
+              : "liquid-glass-btn text-slate-100"
           }`}
         >
           {isPaused ? (
@@ -136,7 +136,7 @@ export function VoiceOrb({
           <>
             <span aria-hidden="true">·</span>
             <span className={isMicOpen ? "text-emerald-300" : "text-sky-300"}>
-              {isMicOpen ? 'P Active (Say "mute")' : 'Mic On · Say "P mic on kar"'}
+              {isMicOpen ? 'P Active (Say "mute")' : 'Mic On · Say "P"'}
             </span>
           </>
         )}

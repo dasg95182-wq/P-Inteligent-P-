@@ -126,7 +126,7 @@ export function CricketRulesHub({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="inline-flex rounded-xl bg-[var(--hud-surface)] border border-white/10 p-1">
+          <div className="inline-flex rounded-2xl liquid-glass-subtle p-1">
             {(
               [
                 { id: "hi", label: "हिंदी" },
@@ -138,9 +138,9 @@ export function CricketRulesHub({
                 key={opt.id}
                 type="button"
                 onClick={() => setViewLang(opt.id)}
-                className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-medium transition-all cursor-pointer whitespace-nowrap ${
                   viewLang === opt.id
-                    ? "bg-[var(--hud-accent)] text-white"
+                    ? "liquid-glass-accent text-white"
                     : "text-slate-300 hover:text-white"
                 }`}
               >
@@ -152,7 +152,7 @@ export function CricketRulesHub({
           <button
             type="button"
             onClick={() => setShowUploadForm((prev) => !prev)}
-            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[var(--hud-accent)] hover:brightness-110 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+            className="min-h-[40px] px-3.5 py-2 rounded-2xl liquid-glass-accent hover:brightness-110 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             <span>
@@ -169,7 +169,7 @@ export function CricketRulesHub({
       {showUploadForm && (
         <form
           onSubmit={handleSubmitCustom}
-          className="p-5 rounded-2xl bg-[var(--hud-surface)] border border-white/12 space-y-4"
+          className="p-5 rounded-[26px] liquid-glass space-y-4"
         >
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-white">
@@ -192,14 +192,14 @@ export function CricketRulesHub({
                   : "Rule title (e.g. Local Powerplay or One-Bounce Catch)"
               }
               required
-              className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[var(--hud-bg)] border border-white/12 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[var(--hud-accent)]"
+              className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl liquid-input text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[var(--hud-accent-text)]"
             />
             <input
               type="text"
               value={customCategory}
               onChange={(e) => setCustomCategory(e.target.value)}
               placeholder="Category (e.g. Tournament / Local Rule)"
-              className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[var(--hud-bg)] border border-white/12 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[var(--hud-accent)]"
+              className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl liquid-input text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[var(--hud-accent-text)]"
             />
           </div>
 
@@ -213,21 +213,21 @@ export function CricketRulesHub({
                 ? "नियम की पूरी जानकारी लिखें ताकि P.I इसे हमेशा याद रखे..."
                 : "Write full rule details so P.I remembers and answers with it..."
             }
-            className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--hud-bg)] border border-white/12 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[var(--hud-accent)]"
+            className="w-full px-3.5 py-2.5 rounded-2xl liquid-input text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[var(--hud-accent-text)]"
           />
 
           <div className="flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={() => setShowUploadForm(false)}
-              className="min-h-[38px] px-4 py-1.5 rounded-xl bg-white/6 hover:bg-white/10 text-xs font-medium text-slate-300 cursor-pointer"
+              className="min-h-[38px] px-4 py-1.5 rounded-2xl liquid-glass-btn text-xs font-medium text-slate-200 cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving || !customTitle.trim() || !customDetails.trim()}
-              className="min-h-[38px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
+              className="min-h-[38px] px-4 py-1.5 rounded-2xl bg-emerald-600/85 hover:bg-emerald-500 border border-white/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.35)] disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
             >
               {saving ? "Saving..." : "Save & Upload Rule"}
             </button>
@@ -249,7 +249,7 @@ export function CricketRulesHub({
                 ? "ଯେକୌଣସି ନିୟମ ଖୋଜନ୍ତୁ (ଯେପରି: LBW, No ball, Powerplay, Super Over)..."
                 : "Search any cricket rule (e.g. LBW, Free Hit, Powerplay, DLS, Mankad, Bouncer)..."
             }
-            className="w-full min-h-[44px] pl-10 pr-4 py-2 rounded-xl bg-[var(--hud-surface)] border border-white/10 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[var(--hud-accent)]"
+            className="w-full min-h-[44px] pl-10 pr-4 py-2 rounded-2xl liquid-input text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[var(--hud-accent-text)]"
           />
         </div>
 
@@ -257,10 +257,10 @@ export function CricketRulesHub({
           <button
             type="button"
             onClick={() => setCategory("all")}
-            className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+            className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
               category === "all"
-                ? "bg-[var(--hud-accent)] text-white border-transparent"
-                : "bg-[var(--hud-surface)] text-slate-300 border-white/10 hover:text-white"
+                ? "liquid-glass-accent text-white"
+                : "liquid-glass-btn text-slate-200 hover:text-white"
             }`}
           >
             {viewLang === "hi"
@@ -278,10 +278,10 @@ export function CricketRulesHub({
                 key={cat}
                 type="button"
                 onClick={() => setCategory(cat)}
-                className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
                   active
-                    ? "bg-[var(--hud-accent)] text-white border-transparent"
-                    : "bg-[var(--hud-surface)] text-slate-300 border-white/10 hover:text-white"
+                    ? "liquid-glass-accent text-white"
+                    : "liquid-glass-btn text-slate-200 hover:text-white"
                 }`}
               >
                 {meta.label[viewLang]}
@@ -301,11 +301,11 @@ export function CricketRulesHub({
             {filteredCustomRules.map((rule) => (
               <div
                 key={rule.id}
-                className="p-5 rounded-2xl bg-[var(--hud-surface)] border border-emerald-500/25 space-y-3"
+                className="p-5 rounded-[24px] liquid-glass border-emerald-400/35 space-y-3"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1">
-                    <span className="inline-block px-2 py-0.5 rounded-md text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                    <span className="inline-block px-2.5 py-0.5 rounded-lg text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                       {rule.category}
                     </span>
                     <h4 className="font-display text-base font-semibold text-white">
@@ -316,7 +316,7 @@ export function CricketRulesHub({
                     type="button"
                     onClick={() => void onDeleteCustomRule(rule.id)}
                     aria-label="Delete custom rule"
-                    className="min-w-[34px] min-h-[34px] rounded-lg bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 flex items-center justify-center cursor-pointer"
+                    className="min-w-[36px] min-h-[36px] rounded-xl liquid-glass-btn text-slate-300 hover:text-rose-300 flex items-center justify-center cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -324,11 +324,11 @@ export function CricketRulesHub({
                 <p className="text-sm text-slate-200 leading-relaxed whitespace-pre-line">
                   {rule.details}
                 </p>
-                <div className="flex flex-wrap items-center gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2 pt-2 liquid-line-t">
                   <button
                     type="button"
                     onClick={() => onPlayVoice(`${rule.title}. ${rule.details}`)}
-                    className="min-h-[34px] px-3 py-1 rounded-lg bg-white/6 hover:bg-white/12 text-xs text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[36px] px-3 py-1 rounded-xl liquid-glass-btn text-xs text-slate-100 inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Volume2 className="w-3.5 h-3.5 text-[var(--hud-accent-text)]" />
                     <span>Listen</span>
@@ -336,7 +336,7 @@ export function CricketRulesHub({
                   <button
                     type="button"
                     onClick={() => onAskPi(`Is cricket rule ke baare me aur batao: ${rule.title}`)}
-                    className="min-h-[34px] px-3 py-1 rounded-lg bg-white/6 hover:bg-white/12 text-xs text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[36px] px-3 py-1 rounded-xl liquid-glass-btn text-xs text-slate-100 inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
                     <span>Ask P.I</span>
@@ -357,16 +357,16 @@ export function CricketRulesHub({
           return (
             <article
               key={rule.id}
-              className="p-5 rounded-2xl bg-[var(--hud-surface)] border border-white/8 flex flex-col justify-between gap-4 transition-colors duration-500"
+              className="p-5 rounded-[24px] liquid-glass flex flex-col justify-between gap-4 transition-colors duration-500"
             >
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span
-                    className={`inline-block px-2.5 py-0.5 rounded-md text-[11px] font-medium ${catMeta.badgeClass}`}
+                    className={`inline-block px-2.5 py-0.5 rounded-lg text-[11px] font-medium ${catMeta.badgeClass}`}
                   >
                     {catMeta.label[viewLang]}
                   </span>
-                  <span className="text-xs font-mono-tabular text-slate-400">
+                  <span className="text-xs font-mono-tabular text-slate-300/80">
                     {rule.lawRef}
                   </span>
                 </div>
@@ -379,7 +379,7 @@ export function CricketRulesHub({
                   {summary}
                 </p>
 
-                <ul className="space-y-1.5 pt-1 border-t border-white/6">
+                <ul className="space-y-1.5 pt-2 liquid-line-t">
                   {points.map((pt, idx) => (
                     <li
                       key={idx}
@@ -394,11 +394,11 @@ export function CricketRulesHub({
                 </ul>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/6">
+              <div className="flex flex-wrap items-center gap-2 pt-2.5 liquid-line-t">
                 <button
                   type="button"
                   onClick={() => onPlayVoice(`${title}. ${summary}`)}
-                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[var(--hud-bg)] hover:brightness-125 border border-white/10 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl liquid-glass-btn text-xs font-medium text-slate-100 inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Volume2 className="w-3.5 h-3.5 text-[var(--hud-accent-text)]" />
                   <span>
@@ -421,7 +421,7 @@ export function CricketRulesHub({
                         : `Explain this cricket rule simply with a real match example: ${rule.title.en}`
                     )
                   }
-                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[var(--hud-bg)] hover:brightness-125 border border-white/10 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl liquid-glass-btn text-xs font-medium text-slate-100 inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
                   <span>
@@ -439,7 +439,7 @@ export function CricketRulesHub({
       </div>
 
       {filteredRules.length === 0 && filteredCustomRules.length === 0 && (
-        <div className="p-8 rounded-2xl bg-[var(--hud-surface)] border border-white/8 text-center text-sm text-slate-400">
+        <div className="p-8 rounded-[24px] liquid-glass text-center text-sm text-slate-300">
           No matching cricket rule found. Clear search or ask P.I directly in the Assistant tab.
         </div>
       )}

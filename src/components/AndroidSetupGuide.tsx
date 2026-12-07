@@ -202,7 +202,7 @@ export function AndroidSetupGuide() {
         </p>
       </div>
 
-      <div className="p-4 rounded-2xl bg-[#141A23] border border-amber-500/25 flex items-start gap-3">
+      <div className="p-4 rounded-[24px] liquid-glass border-amber-400/30 flex items-start gap-3">
         <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
         <div className="text-sm text-slate-200 leading-relaxed">
           <strong className="font-semibold text-white">Step-by-step honesty check:</strong>{" "}
@@ -214,39 +214,39 @@ export function AndroidSetupGuide() {
         {PERMISSIONS_LIST.map((perm, idx) => (
           <div
             key={perm.name}
-            className="p-5 rounded-2xl bg-[#141A23] border border-white/8 space-y-2.5"
+            className="p-5 rounded-[24px] liquid-glass space-y-2.5"
           >
-            <div className="text-xs text-blue-400 font-mono-tabular">
+            <div className="text-xs text-[var(--hud-accent-text)] font-mono-tabular">
               0{idx + 1}. {perm.androidPermission}
             </div>
             <h3 className="font-display text-base font-semibold text-white">
               {perm.name}
             </h3>
-            <p className="text-sm text-slate-300 leading-relaxed">{perm.why}</p>
-            <p className="text-xs text-slate-400 pt-1">
-              <span className="text-slate-200 font-medium">Enable at: </span>
+            <p className="text-sm text-slate-200 leading-relaxed">{perm.why}</p>
+            <p className="text-xs text-slate-300/80 pt-1">
+              <span className="text-slate-100 font-medium">Enable at: </span>
               {perm.howToEnable}
             </p>
-            <p className="text-xs text-slate-400">
-              <span className="text-slate-200 font-medium">Current web mode: </span>
+            <p className="text-xs text-slate-300/80">
+              <span className="text-slate-100 font-medium">Current web mode: </span>
               {perm.webStatus}
             </p>
           </div>
         ))}
       </div>
 
-      <div className="rounded-2xl bg-[#141A23] border border-white/8 overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-white/8">
+      <div className="rounded-[26px] liquid-glass overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 liquid-line-b">
           <div className="flex items-center gap-1 overflow-x-auto">
             {(["manifest", "foreground", "accessibility", "notifications"] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
                 onClick={() => setActiveCode(tab)}
-                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                   activeCode === tab
-                    ? "bg-blue-600 text-white"
-                    : "text-slate-400 hover:text-white"
+                    ? "liquid-glass-accent text-white"
+                    : "text-slate-300 hover:text-white"
                 }`}
               >
                 {CODE_SNIPPETS[tab].label}
@@ -256,13 +256,13 @@ export function AndroidSetupGuide() {
           <button
             type="button"
             onClick={handleCopy}
-            className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 text-xs font-medium text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[38px] px-3.5 py-1.5 rounded-xl liquid-glass-btn text-xs font-medium text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
             <span>{copied ? "Copied" : "Copy Kotlin/XML"}</span>
           </button>
         </div>
-        <pre className="p-4 text-xs font-mono-tabular text-slate-300 overflow-x-auto leading-relaxed">
+        <pre className="p-4 text-xs font-mono-tabular text-slate-200 overflow-x-auto leading-relaxed">
           <code>{CODE_SNIPPETS[activeCode].code}</code>
         </pre>
       </div>

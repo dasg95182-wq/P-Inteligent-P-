@@ -161,7 +161,7 @@ export function MemoryVault({
 
       <form
         onSubmit={handleSubmit}
-        className="p-4 sm:p-5 rounded-2xl bg-[#141A23] border border-white/8 space-y-3"
+        className="p-4 sm:p-5 rounded-[26px] liquid-glass space-y-3"
       >
         <div className="flex flex-col sm:flex-row gap-3">
           <input
@@ -169,13 +169,13 @@ export function MemoryVault({
             value={newFact}
             onChange={(e) => setNewFact(e.target.value)}
             placeholder="Save a memory (e.g. Amit mera school friend hai, ya Mummy ka birthday 15 Aug)"
-            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0D1117] border border-white/10 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+            className="flex-1 min-h-[44px] px-4 py-2.5 rounded-2xl liquid-input text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[var(--hud-accent-text)]"
           />
           <select
             value={newCategory}
             onChange={(e) => setNewCategory(e.target.value as MemoryCategory | "auto")}
             aria-label="Memory category"
-            className="min-h-[44px] px-3 py-2 rounded-xl bg-[#0D1117] border border-white/10 text-sm text-slate-200 focus:outline-none focus:border-blue-500"
+            className="min-h-[44px] px-3 py-2 rounded-2xl liquid-input text-sm text-slate-100 focus:outline-none focus:border-[var(--hud-accent-text)]"
           >
             <option value="auto">Auto-Categorize (Smart)</option>
             <option value="family">Family</option>
@@ -190,15 +190,15 @@ export function MemoryVault({
           <button
             type="submit"
             disabled={!newFact.trim() || saving}
-            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-sm font-medium text-white flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[44px] px-5 py-2.5 rounded-2xl liquid-glass-accent hover:brightness-110 disabled:opacity-40 text-sm font-medium text-white flex items-center justify-center gap-2 transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>{saving ? "Saving..." : "Save Memory"}</span>
           </button>
         </div>
         {newCategory === "auto" && (
-          <p className="text-xs text-slate-400 flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+          <p className="text-xs text-slate-300/80 flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-[var(--hud-accent-text)] shrink-0" />
             <span>
               Smart mode automatically detects Family, Friends, Preferences, Important Dates, Locations, or Tasks from your text.
             </span>
@@ -207,14 +207,14 @@ export function MemoryVault({
       </form>
 
       <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2 p-2 bg-[#141A23] border border-white/8 rounded-2xl">
+        <div className="flex flex-wrap items-center gap-2 p-2 rounded-[22px] liquid-glass-subtle">
           <button
             type="button"
             onClick={() => setFilter("all")}
-            className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap flex items-center gap-2 cursor-pointer ${
+            className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-xl border transition-all whitespace-nowrap flex items-center gap-2 cursor-pointer ${
               filter === "all"
-                ? "bg-blue-600 text-white border-blue-400/60"
-                : "bg-[#0D1117]/70 text-slate-300 border-white/8 hover:border-white/20 hover:text-white"
+                ? "liquid-glass-accent text-white"
+                : "bg-white/[0.04] text-slate-200 border-white/12 hover:bg-white/[0.09] hover:text-white"
             }`}
           >
             <span>All</span>
@@ -230,10 +230,10 @@ export function MemoryVault({
                 key={cat}
                 type="button"
                 onClick={() => setFilter(cat)}
-                className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap flex items-center gap-2 cursor-pointer ${
+                className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-xl border transition-all whitespace-nowrap flex items-center gap-2 cursor-pointer ${
                   isActive
                     ? meta.activeNavClass
-                    : `${meta.chipClass} opacity-85 hover:opacity-100`
+                    : `${meta.chipClass} opacity-90 hover:opacity-100`
                 }`}
               >
                 <span
@@ -249,20 +249,20 @@ export function MemoryVault({
         </div>
 
         <div className="relative w-full md:w-72 md:self-end">
-          <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search memories, names, dates..."
-            className="w-full min-h-[44px] pl-10 pr-4 py-2 rounded-xl bg-[#141A23] border border-white/8 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+            className="w-full min-h-[44px] pl-10 pr-4 py-2 rounded-2xl liquid-input text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[var(--hud-accent-text)]"
           />
         </div>
       </div>
 
-      <div className="rounded-2xl bg-[#141A23] border border-white/8 divide-y divide-white/6 overflow-hidden">
+      <div className="rounded-[26px] liquid-glass liquid-divide overflow-hidden">
         {filtered.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-400">
+          <div className="p-8 text-center text-sm text-slate-300">
             No matching memories in this category yet. Tell P "Remember that..." or add one above.
           </div>
         ) : (
@@ -271,12 +271,8 @@ export function MemoryVault({
             return (
               <div
                 key={item.id}
-                className="relative flex items-center justify-between gap-4 pl-6 pr-5 py-4 hover:bg-white/[0.02] transition-colors"
+                className="flex items-center justify-between gap-4 px-5 py-4 hover:bg-white/[0.04] transition-colors"
               >
-                <span
-                  aria-hidden="true"
-                  className={`absolute left-0 top-3 bottom-3 w-1 rounded-r-full ${meta.accentBarClass}`}
-                />
                 <div className="min-w-0 space-y-1.5">
                   <p className="text-sm sm:text-base text-slate-100 leading-relaxed">
                     {item.fact}

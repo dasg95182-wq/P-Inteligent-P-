@@ -5,59 +5,70 @@
     --font-display: "Bricolage Grotesque", system-ui, sans-serif;
     --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, monospace;
-    --hud-bg: #0d1117;
-    --hud-header: rgba(13, 17, 23, 0.9);
-    --hud-surface: #141a23;
-    --hud-surface-alt: #1b222e;
-    --hud-input: #10151d;
+    --hud-bg: #080d16;
+    --hud-header: rgba(16, 24, 38, 0.56);
+    --hud-surface: rgba(22, 32, 48, 0.52);
+    --hud-surface-alt: rgba(34, 48, 72, 0.46);
+    --hud-input: rgba(14, 21, 34, 0.58);
     --hud-accent: #2563eb;
     --hud-accent-hover: #3b82f6;
     --hud-accent-text: #60a5fa;
-    --hud-accent-soft: rgba(37, 99, 235, 0.16);
-    --hud-border-accent: rgba(59, 130, 246, 0.4);
-    --hud-orb-glow: rgba(59, 130, 246, 0.18);
+    --hud-accent-soft: rgba(59, 130, 246, 0.2);
+    --hud-border-accent: rgba(96, 165, 250, 0.48);
+    --hud-orb-glow: rgba(59, 130, 246, 0.24);
+    --hud-glass-edge: rgba(255, 255, 255, 0.22);
+    --hud-glass-specular: rgba(255, 255, 255, 0.34);
+    --hud-glass-line: rgba(255, 255, 255, 0.16);
+    --hud-ambient-1: rgba(37, 99, 235, 0.2);
+    --hud-ambient-2: rgba(56, 189, 248, 0.13);
   }
 
   :root[data-hud-palette="morning"] {
-    --hud-bg: #0e131b;
-    --hud-header: rgba(14, 19, 27, 0.9);
-    --hud-surface: #151c27;
-    --hud-surface-alt: #1c2534;
-    --hud-input: #111722;
+    --hud-bg: #0d111a;
+    --hud-header: rgba(22, 26, 36, 0.58);
+    --hud-surface: rgba(28, 33, 46, 0.54);
+    --hud-surface-alt: rgba(42, 46, 62, 0.48);
+    --hud-input: rgba(18, 22, 32, 0.6);
     --hud-accent: #d97706;
     --hud-accent-hover: #f59e0b;
     --hud-accent-text: #fbbf24;
-    --hud-accent-soft: rgba(245, 158, 11, 0.16);
-    --hud-border-accent: rgba(245, 158, 11, 0.42);
-    --hud-orb-glow: rgba(245, 158, 11, 0.22);
+    --hud-accent-soft: rgba(245, 158, 11, 0.2);
+    --hud-border-accent: rgba(251, 191, 36, 0.46);
+    --hud-orb-glow: rgba(245, 158, 11, 0.25);
+    --hud-ambient-1: rgba(217, 119, 6, 0.2);
+    --hud-ambient-2: rgba(251, 191, 36, 0.12);
   }
 
   :root[data-hud-palette="sunset"] {
-    --hud-bg: #140f12;
-    --hud-header: rgba(20, 15, 18, 0.9);
-    --hud-surface: #1e161b;
-    --hud-surface-alt: #281d23;
-    --hud-input: #181115;
+    --hud-bg: #120c11;
+    --hud-header: rgba(30, 20, 27, 0.58);
+    --hud-surface: rgba(38, 25, 34, 0.54);
+    --hud-surface-alt: rgba(52, 34, 46, 0.48);
+    --hud-input: rgba(24, 15, 21, 0.6);
     --hud-accent: #ea580c;
     --hud-accent-hover: #f97316;
     --hud-accent-text: #fb923c;
-    --hud-accent-soft: rgba(234, 88, 12, 0.18);
-    --hud-border-accent: rgba(249, 115, 22, 0.42);
-    --hud-orb-glow: rgba(249, 115, 22, 0.24);
+    --hud-accent-soft: rgba(249, 115, 22, 0.2);
+    --hud-border-accent: rgba(251, 146, 60, 0.46);
+    --hud-orb-glow: rgba(249, 115, 22, 0.26);
+    --hud-ambient-1: rgba(234, 88, 12, 0.22);
+    --hud-ambient-2: rgba(244, 63, 94, 0.14);
   }
 
   :root[data-hud-palette="night"] {
-    --hud-bg: #080d16;
-    --hud-header: rgba(8, 13, 22, 0.92);
-    --hud-surface: #0f1726;
-    --hud-surface-alt: #162135;
-    --hud-input: #0b111d;
+    --hud-bg: #050a14;
+    --hud-header: rgba(11, 20, 35, 0.6);
+    --hud-surface: rgba(15, 26, 46, 0.54);
+    --hud-surface-alt: rgba(22, 38, 64, 0.48);
+    --hud-input: rgba(9, 16, 28, 0.62);
     --hud-accent: #0891b2;
     --hud-accent-hover: #06b6d4;
     --hud-accent-text: #22d3ee;
-    --hud-accent-soft: rgba(6, 182, 212, 0.16);
-    --hud-border-accent: rgba(34, 211, 238, 0.38);
-    --hud-orb-glow: rgba(6, 182, 212, 0.2);
+    --hud-accent-soft: rgba(6, 182, 212, 0.2);
+    --hud-border-accent: rgba(34, 211, 238, 0.44);
+    --hud-orb-glow: rgba(6, 182, 212, 0.24);
+    --hud-ambient-1: rgba(8, 145, 178, 0.2);
+    --hud-ambient-2: rgba(59, 130, 246, 0.14);
   }
 
   html {
@@ -72,10 +83,146 @@
     margin: 0;
     min-height: 100dvh;
     background-color: var(--hud-bg);
+    background-image:
+      radial-gradient(62% 48% at 14% 8%, var(--hud-ambient-1), transparent 72%),
+      radial-gradient(52% 44% at 86% 18%, var(--hud-ambient-2), transparent 70%),
+      radial-gradient(65% 50% at 50% 94%, var(--hud-accent-soft), transparent 76%);
+    background-attachment: fixed;
     color: #f0f3f8;
     overflow-x: hidden;
     transition: background-color 0.5s ease;
   }
+}
+
+.liquid-glass {
+  background:
+    linear-gradient(
+      155deg,
+      rgba(255, 255, 255, 0.11) 0%,
+      rgba(255, 255, 255, 0.03) 42%,
+      rgba(255, 255, 255, 0.06) 100%
+    ),
+    var(--hud-surface);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid var(--hud-glass-edge);
+  box-shadow:
+    inset 0 1px 0 0 var(--hud-glass-specular),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.06),
+    0 18px 44px -18px rgba(0, 0, 0, 0.65);
+}
+
+.liquid-glass-subtle {
+  background:
+    linear-gradient(
+      160deg,
+      rgba(255, 255, 255, 0.08) 0%,
+      rgba(255, 255, 255, 0.02) 55%,
+      rgba(255, 255, 255, 0.04) 100%
+    ),
+    var(--hud-surface-alt);
+  backdrop-filter: blur(20px) saturate(170%);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.04),
+    0 8px 24px -10px rgba(0, 0, 0, 0.45);
+}
+
+.liquid-glass-bar {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.12) 0%,
+      rgba(255, 255, 255, 0.03) 55%,
+      rgba(255, 255, 255, 0.05) 100%
+    ),
+    var(--hud-header);
+  backdrop-filter: blur(34px) saturate(200%);
+  -webkit-backdrop-filter: blur(34px) saturate(200%);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.08),
+    0 12px 32px -12px rgba(0, 0, 0, 0.62);
+}
+
+.liquid-glass-btn {
+  background:
+    linear-gradient(
+      165deg,
+      rgba(255, 255, 255, 0.13) 0%,
+      rgba(255, 255, 255, 0.03) 65%,
+      rgba(255, 255, 255, 0.06) 100%
+    ),
+    var(--hud-surface-alt);
+  backdrop-filter: blur(18px) saturate(175%);
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.28),
+    0 6px 18px -6px rgba(0, 0, 0, 0.45);
+}
+
+.liquid-glass-btn:hover {
+  border-color: rgba(255, 255, 255, 0.3);
+  background:
+    linear-gradient(
+      165deg,
+      rgba(255, 255, 255, 0.18) 0%,
+      rgba(255, 255, 255, 0.05) 65%,
+      rgba(255, 255, 255, 0.09) 100%
+    ),
+    var(--hud-surface-alt);
+}
+
+.liquid-glass-accent {
+  background:
+    linear-gradient(
+      160deg,
+      rgba(255, 255, 255, 0.26) 0%,
+      rgba(255, 255, 255, 0.04) 48%,
+      rgba(0, 0, 0, 0.08) 100%
+    ),
+    var(--hud-accent);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow:
+    inset 0 1.5px 0 0 rgba(255, 255, 255, 0.42),
+    inset 0 -1px 0 0 rgba(0, 0, 0, 0.18),
+    0 10px 26px -8px var(--hud-orb-glow);
+}
+
+.liquid-input {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.05) 0%,
+      rgba(255, 255, 255, 0.015) 100%
+    ),
+    var(--hud-input);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
+    0 2px 10px -4px rgba(0, 0, 0, 0.35);
+}
+
+.liquid-line-t {
+  border-top: 1px solid var(--hud-glass-line);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
+.liquid-line-b {
+  border-bottom: 1px solid var(--hud-glass-line);
+  box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.06);
+}
+
+.liquid-divide > :not([hidden]) ~ :not([hidden]) {
+  border-top: 1px solid var(--hud-glass-line);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.07);
 }
 
 .font-display {
@@ -88,7 +235,7 @@
 }
 
 .pb-safe {
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.35rem, env(safe-area-inset-bottom));
 }
 
 @keyframes orbBreathe {

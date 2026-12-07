@@ -1149,8 +1149,8 @@ export default function App() {
     [ensureAudioContext, settings.voiceName, speakWithBrowserFallback, stopSpeechOutput, updateStatus]
   );
 
-  const preloadVoiceCues = useCallback(async () => {
-    if (cuesPreloadedRef.current) return;
+  const preloadVoiceCues = useCallback(async (forceRefresh = false) => {
+    if (cuesPreloadedRef.current && !forceRefresh) return;
     cuesPreloadedRef.current = true;
     try {
       const res = await fetch("/api/pee/cues");
@@ -1161,15 +1161,26 @@ export default function App() {
       const data = (await res.json()) as Partial<
         Record<CueKey, { audioBase64: string; mimeType: string } | null>
       >;
+      let gotAny = false;
       (["bol", "thikHai", "repeat"] as const).forEach((key) => {
         if (data[key]?.audioBase64) {
           cueAudioCacheRef.current[key] = data[key]!;
+          gotAny = true;
         }
       });
+      if (!gotAny) {
+        cuesPreloadedRef.current = false;
+      }
     } catch {
       cuesPreloadedRef.current = false;
     }
   }, []);
+
+  useEffect(() => {
+    cueAudioCacheRef.current = {};
+    cuesPreloadedRef.current = false;
+    void preloadVoiceCues(true);
+  }, [preloadVoiceCues, settings.language, settings.ttsProvider, settings.voiceName]);
 
   const playInstantCue = useCallback(
     async (cueKey: CueKey) => {
@@ -1184,9 +1195,11 @@ export default function App() {
             cached.audioBase64,
             cached.mimeType,
             cueKey === "bol" ? "energetic" : "warm",
-            { allowFetch: false }
+            { allowFetch: false, ttsMode: "gemini" }
           );
         } else {
+          void preloadVoiceCues(true);
+          setActiveTtsEngine("device_tts");
           await speakWithBrowserFallback(phrase);
         }
       } finally {
@@ -1197,7 +1210,7 @@ export default function App() {
         }
       }
     },
-    [playMaleAudio, speakWithBrowserFallback, updateStatus]
+    [playMaleAudio, preloadVoiceCues, speakWithBrowserFallback, updateStatus]
   );
 
   const stopScreenShare = useCallback(() => {
@@ -1546,7 +1559,7 @@ export default function App() {
         return;
       }
       if (
-        /^(?:hey|ok|okay|sun|suno)?[\s,.:-]*(?:p|pi|p\.i\.?|pee|पी|ପି|ପୀ)[\s,.:-]*(?:mic|mike|माइक|ମାଇକ୍)[\s,.:-]*(?:on|chalu|start|ऑन|चालू|ଅନ୍|ଚାଲୁ)(?:[\s,.:-]*(?:kar|karo|kardo|कर|करो|କର))?[\s,.:!?-]*$/i.test(
+        /^(?:hey|ok|okay|sun|suno)?[\s,.:-]*(?:p|pi|p\.i\.?|pee|pe|pea|पी|पि|पी\.|ପି|ପୀ)(?:[\s,.:-]*(?:mic|mike|माइक|ମାଇକ୍)[\s,.:-]*(?:on|chalu|start|ऑन|चालू|ଅନ୍|ଚାଲୁ)(?:[\s,.:-]*(?:kar|karo|kardo|कर|करो|କର))?)?[\s,.:!?-]*$/i.test(
           trimmedCommand
         )
       ) {
@@ -1705,7 +1718,17 @@ export default function App() {
         }
         const msg = err instanceof Error ? err.message : "Failed to reach P.I.";
         setErrorMsg(msg);
-        updateStatus(isOnRef.current ? (micOpenRef.current ? "listening" : "idle") : "off");
+        if (isOnRef.current && !isPausedRef.current) {
+          void playMaleAudio(
+            "Abhi server thoda busy hai, ek second baad dobara bolo.",
+            null,
+            null,
+            "supportive",
+            { allowFetch: true }
+          );
+        } else {
+          updateStatus(isOnRef.current ? (micOpenRef.current ? "listening" : "idle") : "off");
+        }
       }
     },
     [
@@ -2063,11 +2086,15 @@ export default function App() {
 
         // Mode 1: App is ON, conversational Mic is OFF — listen ONLY for wake word "P"
         if (!micOpenRef.current) {
-          showHeardHint('Awaj check ho rahi hai...', 3500);
+          const isCrispForegroundWake =
+            utterance.durationMs >= 140 &&
+            utterance.durationMs <= 1650 &&
+            utterance.rms >= Math.max(0.013, utterance.noiseFloorRms * 2.1);
+
           const wakeController = new AbortController();
-          const wakeTimer = window.setTimeout(() => wakeController.abort(), 8500);
+          const wakeTimer = window.setTimeout(() => wakeController.abort(), 5500);
           const startedAt = Date.now();
-          let res: Response;
+          let res: Response | null = null;
           try {
             res = await fetch("/api/pee/wake-check", {
               method: "POST",
@@ -2075,16 +2102,30 @@ export default function App() {
               signal: wakeController.signal,
               body: JSON.stringify({ audioBase64: base64, mimeType: "audio/wav" }),
             });
+          } catch {
+            res = null;
           } finally {
             window.clearTimeout(wakeTimer);
           }
+
+          if (!isOnRef.current) return;
+
           const elapsed = Date.now() - startedAt;
-          if (elapsed > 6500 && !isSlowNetworkRef.current) {
+          if (elapsed > 5000 && !isSlowNetworkRef.current) {
             setIsSlowNetwork(true);
           } else if (elapsed < 3200 && isSlowNetworkRef.current && !detectSlowNetwork()) {
             setIsSlowNetwork(false);
           }
-          if (!res.ok || !isOnRef.current) return;
+
+          if (!res || !res.ok) {
+            if (isCrispForegroundWake && !micOpenRef.current) {
+              setHeardHint(null);
+              utteranceInFlightRef.current = false;
+              openMicWithCue();
+            }
+            return;
+          }
+
           const data = (await res.json()) as {
             action?: "WAKE_P" | "WAKE_P_QUERY" | "MUTE" | "IGNORE";
             heard?: string;
@@ -2106,10 +2147,13 @@ export default function App() {
             utteranceInFlightRef.current = false;
             await handleSendMessage(data.heard);
           } else if (data.networkError) {
-            setIsSlowNetwork(true);
-            showHeardHint('Network slow hai — dobara "P mic on kar" bolein', 3500);
+            if (isCrispForegroundWake && isOnRef.current && !micOpenRef.current) {
+              setHeardHint(null);
+              utteranceInFlightRef.current = false;
+              openMicWithCue();
+            }
           } else if (data.heard) {
-            showHeardHint(`Sunai diya: "${data.heard}" · Shuru karne ke liye "P mic on kar" bolein`, 3800);
+            showHeardHint(`Sunai diya: "${data.heard}" · Shuru karne ke liye "P" bolein`, 3200);
           }
           return;
         }
@@ -2209,7 +2253,7 @@ export default function App() {
                 const peeMessageId = String(ev.peeMessageId);
                 if (
                   userMessage?.text &&
-                  /\b(open|start|launch)?\s*(the\s+)?qr(\s+code)?\s*(scanner|scan)?\b|\bscan\s*(the\s+|a\s+|my\s+)?(qr|barcode)\b|qr\s*(स्कैन|खोल|चला)|स्कैनर\s*खोल/i.test(
+                  /\b(open|start|launch)?\s*(the\s+)?qr(\s+code)?\s*(scanner|scan)?\b|\bscan\s*(the\s+|a\s+|my\s+)?(qr|barcode)\b|(?:qr|क्यूआर|କ୍ୟୁଆର୍)\s*(?:स्कैन|खोल|चला|ସ୍କାନ୍|ଖୋଲ)|(?:स्कैनर|स्कैन)\s*(?:खोल|करो)/i.test(
                     userMessage.text
                   )
                 ) {
@@ -2305,7 +2349,17 @@ export default function App() {
         }
         const msg = err instanceof Error ? err.message : "Could not process voice.";
         setErrorMsg(msg);
-        updateStatus(isOnRef.current ? (micOpenRef.current ? "listening" : "idle") : "off");
+        if (isOnRef.current && !isPausedRef.current) {
+          void playMaleAudio(
+            "Abhi server thoda busy hai, ek second baad dobara bolo.",
+            null,
+            null,
+            "supportive",
+            { allowFetch: true }
+          );
+        } else {
+          updateStatus(isOnRef.current ? (micOpenRef.current ? "listening" : "idle") : "off");
+        }
       } finally {
         utteranceInFlightRef.current = false;
       }
@@ -2582,7 +2636,7 @@ export default function App() {
       return;
     }
 
-    // Turn App ON and start Mic immediately, waiting for "P mic on kar" once per session
+    // Turn App ON and start Mic immediately, waiting for "P" once per session
     unlockAudio();
     stopSpeechOutput();
     clearStreamingDraft();
@@ -2605,9 +2659,7 @@ export default function App() {
 
     startKeepAliveAudio();
     void acquireBackgroundSession();
-    if (!isSlowNetworkRef.current) {
-      void preloadVoiceCues();
-    }
+    void preloadVoiceCues();
     const started = await startSilentListening();
     if (!started && micBlockedRef.current) {
       setErrorMsg("Microphone permission is blocked. Enable mic access in browser settings so App & Mic can turn on together.");
@@ -2730,14 +2782,14 @@ export default function App() {
   }, []);
 
   return (
-    <div className="relative min-h-dvh flex flex-col bg-[var(--hud-bg)] text-[#F0F3F8] transition-colors duration-500">
+    <div className="relative min-h-dvh flex flex-col text-[#F0F3F8] transition-colors duration-500">
       <EdgeRgbVisualizer
         isOn={isOn}
         isLowPowerActive={isLowPowerActive}
         energyRef={visualizerEnergyRef}
       />
 
-      <header className="sticky top-0 z-30 bg-[var(--hud-header)] backdrop-blur-md border-b border-white/8 transition-colors duration-500">
+      <header className="sticky top-0 z-30 liquid-glass-bar liquid-line-b transition-colors duration-500">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
           <a
             href="#top"
@@ -2786,7 +2838,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleResetChat}
-              className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[var(--hud-surface-alt)] hover:brightness-110 border border-white/10 text-xs font-medium text-slate-200 transition-all whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[40px] px-4 py-1.5 rounded-2xl liquid-glass-btn text-xs font-medium text-slate-100 transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
               Clear Chat
             </button>
@@ -2888,9 +2940,9 @@ export default function App() {
 
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[var(--hud-header)] backdrop-blur-md border-t border-white/8 transition-colors duration-500"
+        className="md:hidden fixed bottom-2.5 left-3 right-3 z-40 rounded-[26px] liquid-glass-bar border border-white/20 px-1.5 transition-colors duration-500"
       >
-        <div className="grid grid-cols-6 items-center h-16 pb-safe">
+        <div className="grid grid-cols-6 items-center h-14 pb-safe gap-0.5">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -2899,12 +2951,14 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`min-h-[44px] flex flex-col items-center justify-center transition-colors cursor-pointer ${
-                  active ? "text-[var(--hud-accent-text)]" : "text-slate-400 hover:text-slate-200"
+                className={`min-h-[44px] flex flex-col items-center justify-center rounded-[18px] transition-all cursor-pointer ${
+                  active
+                    ? "bg-white/14 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] text-[var(--hud-accent-text)]"
+                    : "text-slate-300 hover:text-white"
                 }`}
               >
                 <Icon className="w-5 h-5" />
-                <span className="text-[11px] font-medium tracking-tight mt-1 whitespace-nowrap">
+                <span className="text-[11px] font-medium tracking-tight mt-0.5 whitespace-nowrap">
                   {item.shortLabel ?? item.label}
                 </span>
               </button>

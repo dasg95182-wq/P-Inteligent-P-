@@ -334,10 +334,11 @@ export async function startSilentMicListener(
       voicedBlockCount > 0 ? voicedRmsSum / voicedBlockCount : 0;
     resetVadState();
 
-    // Reject ultra-brief clicks while reliably capturing crisp single-word "P" / "mute"
+    // Reject ultra-brief clicks while reliably capturing crisp single-syllable "P" / "mute"
+    const minVoicedMs = options.isWakeMode?.() ? 38 : 60;
     if (
       totalSamples <= 0 ||
-      capturedVoicedMs < 65 ||
+      capturedVoicedMs < minVoicedMs ||
       capturedPeak < 0.02 ||
       avgVoicedRms < 0.008
     ) {
@@ -532,8 +533,8 @@ export async function startSilentMicListener(
 
     const utteranceMs = (utteranceSamples / sampleRate) * 1000;
     const isWake = Boolean(options.isWakeMode?.());
-    const requiredSilenceMs = isWake ? 380 : 460;
-    const minUtteranceMs = isWake ? 260 : 300;
+    const requiredSilenceMs = isWake ? 230 : 460;
+    const minUtteranceMs = isWake ? 180 : 300;
     if ((silenceMs >= requiredSilenceMs && utteranceMs >= minUtteranceMs) || utteranceMs >= 12000) {
       commitUtterance(sustainThreshold);
     }

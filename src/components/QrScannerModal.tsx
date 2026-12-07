@@ -238,19 +238,19 @@ export function QrScannerModal({ isOpen, onClose, onDecoded }: QrScannerModalPro
       role="dialog"
       aria-modal="true"
       aria-label="QR Code Scanner"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-md"
     >
-      <div className="w-full max-w-md rounded-3xl bg-[var(--hud-surface)] border border-[var(--hud-border-accent)] overflow-hidden shadow-2xl">
-        <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between">
+      <div className="w-full max-w-md rounded-[28px] liquid-glass border-[var(--hud-border-accent)] overflow-hidden">
+        <div className="px-5 py-4 liquid-line-b flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-[var(--hud-accent)]/20 border border-[var(--hud-border-accent)] flex items-center justify-center text-[var(--hud-accent-text)]">
+            <div className="w-9 h-9 rounded-2xl liquid-glass-subtle border-[var(--hud-border-accent)] flex items-center justify-center text-[var(--hud-accent-text)]">
               <QrCode className="w-4 h-4" />
             </div>
             <div>
               <h2 className="font-display text-base font-semibold text-white">
                 QR Scanner · P.I
               </h2>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-300/80">
                 Point camera or upload a QR image — P will read & respond
               </p>
             </div>
@@ -262,14 +262,14 @@ export function QrScannerModal({ isOpen, onClose, onDecoded }: QrScannerModalPro
               onClose();
             }}
             aria-label="Close QR scanner"
-            className="min-w-[36px] min-h-[36px] rounded-xl bg-[var(--hud-bg)] hover:bg-[var(--hud-surface-alt)] border border-white/10 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+            className="min-w-[38px] min-h-[38px] rounded-2xl liquid-glass-btn text-slate-200 hover:text-white flex items-center justify-center cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="p-5 space-y-4">
-          <div className="relative rounded-2xl overflow-hidden bg-[var(--hud-bg)] border border-white/10 aspect-square max-h-64 w-full flex items-center justify-center">
+          <div className="relative rounded-2xl overflow-hidden liquid-glass-subtle aspect-square max-h-64 w-full flex items-center justify-center">
             <video
               ref={videoRef}
               autoPlay
@@ -285,7 +285,7 @@ export function QrScannerModal({ isOpen, onClose, onDecoded }: QrScannerModalPro
               />
             )}
             {!cameraActive && !cameraError && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs text-slate-300">
                 <Camera className="w-6 h-6 text-[var(--hud-accent-text)]" />
                 <span>Starting camera...</span>
               </div>
@@ -302,7 +302,7 @@ export function QrScannerModal({ isOpen, onClose, onDecoded }: QrScannerModalPro
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-[var(--hud-surface-alt)] hover:brightness-110 border border-white/10 text-xs font-medium text-white inline-flex items-center justify-center gap-2 cursor-pointer"
+              className="flex-1 min-h-[44px] px-3.5 py-2 rounded-2xl liquid-glass-btn text-xs font-medium text-white inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <ImagePlus className="w-4 h-4 text-[var(--hud-accent-text)]" />
               <span>Scan from QR Image</span>
@@ -320,18 +320,18 @@ export function QrScannerModal({ isOpen, onClose, onDecoded }: QrScannerModalPro
             />
           </div>
 
-          <form onSubmit={handleManualSubmit} className="flex items-center gap-2 pt-2 border-t border-white/8">
+          <form onSubmit={handleManualSubmit} className="flex items-center gap-2 pt-3 liquid-line-t">
             <input
               type="text"
               value={manualText}
               onChange={(e) => setManualText(e.target.value)}
               placeholder="Or paste QR link / UPI / text..."
-              className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl bg-[var(--hud-bg)] border border-white/10 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[var(--hud-accent-text)]"
+              className="flex-1 min-h-[42px] px-3.5 py-1.5 rounded-2xl liquid-input text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-[var(--hud-accent-text)]"
             />
             <button
               type="submit"
               disabled={!manualText.trim()}
-              className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[var(--hud-accent)] hover:bg-[var(--hud-accent-hover)] disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+              className="min-h-[42px] px-4 py-1.5 rounded-2xl liquid-glass-accent hover:brightness-110 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
             >
               Analyze
             </button>

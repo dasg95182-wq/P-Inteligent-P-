@@ -141,16 +141,16 @@ export function PhoneAppsHub({ actionLogs, onTriggerApp }: PhoneAppsHubProps) {
                   summary: item.summary,
                 })
               }
-              className="flex items-center gap-3.5 p-4 rounded-2xl bg-[#141A23] border border-white/8 hover:border-blue-500/40 hover:bg-[#19212D] text-left transition-colors min-h-[68px] cursor-pointer"
+              className="flex items-center gap-3.5 p-4 rounded-[22px] liquid-glass hover:border-[var(--hud-border-accent)] hover:brightness-110 text-left transition-all min-h-[68px] cursor-pointer"
             >
-              <div className="w-10 h-10 rounded-xl bg-blue-600/15 text-blue-400 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-2xl liquid-glass-subtle text-[var(--hud-accent-text)] flex items-center justify-center shrink-0">
                 <Icon className="w-5 h-5" />
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-white truncate">
                   {item.appName}
                 </p>
-                <p className="text-xs text-slate-400 truncate mt-0.5">
+                <p className="text-xs text-slate-300/80 truncate mt-0.5">
                   {item.subtitle}
                 </p>
               </div>
@@ -163,9 +163,9 @@ export function PhoneAppsHub({ actionLogs, onTriggerApp }: PhoneAppsHubProps) {
         <h3 className="font-display text-lg font-semibold text-white">
           Recent App Actions
         </h3>
-        <div className="rounded-2xl bg-[#141A23] border border-white/8 divide-y divide-white/6">
+        <div className="rounded-[26px] liquid-glass liquid-divide overflow-hidden">
           {actionLogs.length === 0 ? (
-            <div className="p-6 text-center text-sm text-slate-400">
+            <div className="p-6 text-center text-sm text-slate-300">
               No app commands dispatched yet. Ask P to open an app or tap one above.
             </div>
           ) : (
@@ -176,7 +176,7 @@ export function PhoneAppsHub({ actionLogs, onTriggerApp }: PhoneAppsHubProps) {
                     <p className="text-sm font-semibold text-white">
                       {act.summary}
                     </p>
-                    <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-400">
+                    <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-300/80">
                       <span className="font-mono-tabular">{act.packageName}</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono-tabular">
@@ -190,7 +190,7 @@ export function PhoneAppsHub({ actionLogs, onTriggerApp }: PhoneAppsHubProps) {
                   <a
                     href={act.uriScheme}
                     target="_top"
-                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-blue-600/15 hover:bg-blue-600/25 text-blue-300 text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                    className="min-h-[40px] px-3.5 py-2 rounded-2xl liquid-glass-btn text-[var(--hud-accent-text)] text-xs font-medium inline-flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0"
                   >
                     <span>Launch Intent</span>
                     <ExternalLink className="w-3.5 h-3.5" />
