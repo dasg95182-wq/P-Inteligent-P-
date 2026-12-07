@@ -173,6 +173,8 @@ export default function App() {
   const postSpeechCooldownUntilRef = useRef<number>(0);
   const speechKeepAliveTimerRef = useRef<number | null>(null);
   const heardHintTimerRef = useRef<number | null>(null);
+  const ttsNextRetryAtRef = useRef<number | null>(null);
+  const lastBusyCueAtRef = useRef<number>(0);
   const visualizerEnergyRef = useRef<EdgeVisualizerState>({
     level: 0,
     bands: [0, 0, 0, 0],
@@ -272,6 +274,10 @@ export default function App() {
         if (Array.isArray(data.actionLogs)) setActionLogs(data.actionLogs);
         if (data.settings) setSettings(data.settings);
         setElevenLabsAvailable(Boolean(data.elevenLabsAvailable));
+        if (data.ttsStatus) {
+          setActiveTtsEngine(data.ttsStatus.ttsMode);
+          ttsNextRetryAtRef.current = data.ttsStatus.nextRetryAt ?? null;
+        }
         try {
           window.localStorage.setItem(
             STATE_CACHE_KEY,
@@ -469,6 +475,7 @@ export default function App() {
 
   const browserVoicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const speechSeqRef = useRef<number>(0);
+  const lastSpeechCancelAtRef = useRef<number>(0);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -509,21 +516,22 @@ export default function App() {
         const isMale = maleRe.test(name) && !femaleRe.test(name);
         const isFemale = femaleRe.test(name);
 
-        let score = 0;
+        let score = -999;
         if (wantOdia) {
-          if (lang === "or-in") score += 65;
-          else if (lang.startsWith("or")) score += 52;
-          else if (lang === "hi-in") score += 32;
-          else if (lang === "en-in") score += 20;
+          if (lang === "or-in") score = 65;
+          else if (lang.startsWith("or")) score = 52;
+          else if (lang === "hi-in") score = 32;
+          else if (lang.startsWith("hi")) score = 24;
         } else if (wantHindi) {
-          if (lang === "hi-in") score += 60;
-          else if (lang.startsWith("hi")) score += 48;
-          else if (lang === "en-in") score += 22;
+          if (lang === "hi-in") score = 60;
+          else if (lang.startsWith("hi")) score = 48;
         } else {
-          if (lang === "en-in") score += 55;
-          else if (lang.startsWith("en")) score += 45;
-          else if (lang === "hi-in") score += 25;
+          if (lang === "en-in") score = 55;
+          else if (lang.startsWith("en")) score = 45;
         }
+
+        // Never bind an incompatible language voice (e.g. en-US) to Hindi/Odia Devanagari text
+        if (score < 0) continue;
 
         if (isMale) score += 35;
         else if (!isFemale) score += 10;
@@ -616,7 +624,10 @@ export default function App() {
     }
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
-        window.speechSynthesis.cancel();
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+          window.speechSynthesis.cancel();
+          lastSpeechCancelAtRef.current = Date.now();
+        }
       } catch {
         // ignore speechSynthesis cancel errors
       }
@@ -636,13 +647,21 @@ export default function App() {
       const synth = window.speechSynthesis;
       const wasSpeaking = synth.speaking || synth.pending;
 
-      // Stop any previous audio or utterance before starting the new one
-      stopSpeechOutput();
+      // Cancel previous browser speech only when active (calling cancel() when idle drops utterances on Android Chrome)
+      if (wasSpeaking) {
+        try {
+          synth.cancel();
+          lastSpeechCancelAtRef.current = Date.now();
+        } catch {
+          // ignore
+        }
+      }
+      speechSeqRef.current += 1;
       const mySeq = speechSeqRef.current;
 
-      // Chrome/Android drops or mutes speechSynthesis.speak() if called on the same tick as cancel()
-      if (wasSpeaking) {
-        await new Promise((r) => window.setTimeout(r, 60));
+      const sinceCancelMs = Date.now() - lastSpeechCancelAtRef.current;
+      if (sinceCancelMs < 110) {
+        await new Promise((r) => window.setTimeout(r, 110 - sinceCancelMs));
       }
       if (isPausedRef.current || speechSeqRef.current !== mySeq) {
         return false;
@@ -682,9 +701,10 @@ export default function App() {
           utterance.volume = 1.0;
 
           let settled = false;
+          let hasStarted = false;
           let watchdogTimer: number | null = null;
           const startedAt = Date.now();
-          const maxDurationMs = Math.max(2200, Math.min(18000, cleanText.length * 115 + 1800));
+          const maxDurationMs = Math.max(2600, Math.min(20000, cleanText.length * 120 + 2000));
 
           const finish = (ok: boolean) => {
             if (settled) return;
@@ -698,7 +718,7 @@ export default function App() {
               speechKeepAliveTimerRef.current = null;
             }
             if (ok) {
-              postSpeechCooldownUntilRef.current = Date.now() + 220;
+              postSpeechCooldownUntilRef.current = Date.now() + 240;
             }
             if (speechSeqRef.current === mySeq && isOnRef.current && !isPausedRef.current) {
               updateStatus(micOpenRef.current ? "listening" : "idle");
@@ -710,13 +730,17 @@ export default function App() {
           // Watchdog guarantees mic NEVER locks up if Android/Chrome drops speechSynthesis.onend
           watchdogTimer = window.setTimeout(() => finish(true), maxDurationMs);
 
-          // Poll every 250ms to catch silent Android/Chrome endings without stuttering audio
+          // Poll every 250ms to catch silent Android/Chrome endings without cutting off slow TTS warmups
           let lastResumePulse = startedAt;
+          if (speechKeepAliveTimerRef.current !== null) {
+            window.clearInterval(speechKeepAliveTimerRef.current);
+          }
           speechKeepAliveTimerRef.current = window.setInterval(() => {
             if (settled) return;
             try {
-              if (!synth.speaking && !synth.pending && Date.now() - startedAt > 700) {
-                finish(true);
+              const warmupWaitMs = hasStarted ? 550 : 1500;
+              if (!synth.speaking && !synth.pending && Date.now() - startedAt > warmupWaitMs) {
+                finish(hasStarted);
                 return;
               }
               if (
@@ -733,6 +757,9 @@ export default function App() {
             }
           }, 250);
 
+          utterance.onstart = () => {
+            hasStarted = true;
+          };
           utterance.onend = () => finish(true);
           utterance.onerror = (ev) => {
             // Interrupted/canceled by newer speech is not a failure
@@ -744,7 +771,9 @@ export default function App() {
           };
 
           try {
-            synth.resume();
+            if (synth.paused) {
+              synth.resume();
+            }
           } catch {
             // ignore resume errors
           }
@@ -754,7 +783,7 @@ export default function App() {
         }
       });
     },
-    [pickPreferredMaleVoice, settings.language, stopSpeechOutput, updateStatus]
+    [pickPreferredMaleVoice, settings.language, updateStatus]
   );
 
   // Drive edge RGB visualizer during P.I speech output (PCM AnalyserNode or speechSynthesis cadence)
@@ -1160,7 +1189,14 @@ export default function App() {
       }
       const data = (await res.json()) as Partial<
         Record<CueKey, { audioBase64: string; mimeType: string } | null>
-      >;
+      > & {
+        ttsMode?: "gemini" | "elevenlabs" | "device_tts";
+        nextRetryAt?: number | null;
+      };
+      if (data.ttsMode) {
+        setActiveTtsEngine(data.ttsMode);
+      }
+      ttsNextRetryAtRef.current = data.nextRetryAt ?? null;
       let gotAny = false;
       (["bol", "thikHai", "repeat"] as const).forEach((key) => {
         if (data[key]?.audioBase64) {
@@ -1168,7 +1204,7 @@ export default function App() {
           gotAny = true;
         }
       });
-      if (!gotAny) {
+      if (!gotAny && data.ttsMode !== "device_tts") {
         cuesPreloadedRef.current = false;
       }
     } catch {
@@ -1181,6 +1217,53 @@ export default function App() {
     cuesPreloadedRef.current = false;
     void preloadVoiceCues(true);
   }, [preloadVoiceCues, settings.language, settings.ttsProvider, settings.voiceName]);
+
+  // Automatically probe and switch back to Gemini TTS (Fenrir) as soon as quota recovers
+  useEffect(() => {
+    if (activeTtsEngine !== "device_tts" || settings.ttsProvider === "elevenlabs") {
+      return;
+    }
+    let cancelled = false;
+    const probeRecovery = async () => {
+      try {
+        const res = await fetch("/api/pee/tts-status?probe=1");
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          ttsMode?: "gemini" | "elevenlabs" | "device_tts";
+          geminiTtsReady?: boolean;
+          nextRetryAt?: number | null;
+        };
+        ttsNextRetryAtRef.current = data.nextRetryAt ?? null;
+        if (!cancelled && data.geminiTtsReady && data.ttsMode === "gemini") {
+          setActiveTtsEngine("gemini");
+          cueAudioCacheRef.current = {};
+          cuesPreloadedRef.current = false;
+          void preloadVoiceCues(true);
+        }
+      } catch {
+        // ignore transient network failure
+      }
+    };
+
+    const nextAt = ttsNextRetryAtRef.current;
+    const initialDelay =
+      nextAt && nextAt > Date.now()
+        ? Math.min(60_000, Math.max(4_000, nextAt - Date.now() + 800))
+        : 25_000;
+
+    const firstTimer = window.setTimeout(() => {
+      void probeRecovery();
+    }, initialDelay);
+    const intervalId = window.setInterval(() => {
+      void probeRecovery();
+    }, 45_000);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(firstTimer);
+      window.clearInterval(intervalId);
+    };
+  }, [activeTtsEngine, preloadVoiceCues, settings.ttsProvider]);
 
   const playInstantCue = useCallback(
     async (cueKey: CueKey) => {
@@ -1198,8 +1281,9 @@ export default function App() {
             { allowFetch: false, ttsMode: "gemini" }
           );
         } else {
-          void preloadVoiceCues(true);
-          setActiveTtsEngine("device_tts");
+          if (!cuesPreloadedRef.current) {
+            void preloadVoiceCues(false);
+          }
           await speakWithBrowserFallback(phrase);
         }
       } finally {
@@ -1689,6 +1773,9 @@ export default function App() {
             }
             if (ev.type === "audio" || ev.type === "single") {
               audioFinalized = true;
+              if (typeof ev.nextRetryAt === "number" || ev.nextRetryAt === null) {
+                ttsNextRetryAtRef.current = (ev.nextRetryAt as number | null) ?? null;
+              }
               await playMaleAudio(
                 latestReplyText,
                 ev.audioBase64 as string | null | undefined,
@@ -1718,16 +1805,16 @@ export default function App() {
         }
         const msg = err instanceof Error ? err.message : "Failed to reach P.I.";
         setErrorMsg(msg);
-        if (isOnRef.current && !isPausedRef.current) {
-          void playMaleAudio(
-            "Abhi server thoda busy hai, ek second baad dobara bolo.",
-            null,
-            null,
-            "supportive",
-            { allowFetch: true }
-          );
+        if (isOnRef.current && !isPausedRef.current && Date.now() - lastBusyCueAtRef.current > 60_000) {
+          lastBusyCueAtRef.current = Date.now();
+          const spoken = await speakWithBrowserFallback("Goutam, abhi Gemini chat server par load hai, thodi der baad try karo.");
+          if (!spoken) {
+            updateStatus(micOpenRef.current ? "listening" : "idle");
+            resumeUnlimitedListeningRef.current();
+          }
         } else {
           updateStatus(isOnRef.current ? (micOpenRef.current ? "listening" : "idle") : "off");
+          if (isOnRef.current) resumeUnlimitedListeningRef.current();
         }
       }
     },
@@ -1743,6 +1830,7 @@ export default function App() {
       playMaleAudio,
       readNdjsonStream,
       scheduleStreamingDelta,
+      speakWithBrowserFallback,
       stopSpeechOutput,
       unlockAudio,
       updateStatus,
@@ -1831,6 +1919,7 @@ export default function App() {
             }
             if (ev.type === "audio_done") {
               audioFinalized = true;
+              setActiveTtsEngine("gemini");
               finishPcmStream(ev.ttsWarning as string | null | undefined);
             }
             if (ev.type === "audio" || ev.type === "single") {
@@ -1843,6 +1932,7 @@ export default function App() {
                 {
                   allowFetch: false,
                   warningMessage: ev.ttsWarning as string | null | undefined,
+                  ttsMode: ev.ttsMode as "gemini" | "elevenlabs" | "device_tts" | undefined,
                 }
               );
             }
@@ -1906,7 +1996,7 @@ export default function App() {
             data.audioBase64,
             data.audioMimeType,
             data.emotion,
-            { allowFetch: false, warningMessage: data.ttsWarning }
+            { allowFetch: false, warningMessage: data.ttsWarning, ttsMode: data.ttsMode }
           );
         }
       } catch (err) {
@@ -1952,7 +2042,7 @@ export default function App() {
             data.audioBase64,
             data.audioMimeType,
             data.emotion,
-            { allowFetch: false, warningMessage: data.ttsWarning }
+            { allowFetch: false, warningMessage: data.ttsWarning, ttsMode: data.ttsMode }
           );
         }
       } catch (err) {
@@ -2026,6 +2116,7 @@ export default function App() {
             peeMessage: ChatMessage;
             audioBase64?: string | null;
             audioMimeType?: string | null;
+            ttsMode?: "gemini" | "elevenlabs" | "device_tts";
             emotion?: VoiceEmotion;
             ttsWarning?: string | null;
           }>;
@@ -2039,7 +2130,7 @@ export default function App() {
             item.audioBase64,
             item.audioMimeType,
             item.emotion,
-            { allowFetch: false, warningMessage: item.ttsWarning }
+            { allowFetch: false, warningMessage: item.ttsWarning, ttsMode: item.ttsMode }
           );
         }
       } catch {
@@ -2171,7 +2262,7 @@ export default function App() {
           }
           const abortController = new AbortController();
           streamAbortRef.current = abortController;
-          const voiceTimeout = window.setTimeout(() => abortController.abort(), 22000);
+          const voiceTimeout = window.setTimeout(() => abortController.abort(), 42000);
 
           updateStatus("thinking");
 
@@ -2292,6 +2383,9 @@ export default function App() {
               }
               if (ev.type === "audio" || ev.type === "single") {
                 audioFinalized = true;
+                if (typeof ev.nextRetryAt === "number" || ev.nextRetryAt === null) {
+                  ttsNextRetryAtRef.current = (ev.nextRetryAt as number | null) ?? null;
+                }
                 await playMaleAudio(
                   latestReplyText,
                   ev.audioBase64 as string | null | undefined,
@@ -2349,16 +2443,16 @@ export default function App() {
         }
         const msg = err instanceof Error ? err.message : "Could not process voice.";
         setErrorMsg(msg);
-        if (isOnRef.current && !isPausedRef.current) {
-          void playMaleAudio(
-            "Abhi server thoda busy hai, ek second baad dobara bolo.",
-            null,
-            null,
-            "supportive",
-            { allowFetch: true }
-          );
+        if (isOnRef.current && !isPausedRef.current && Date.now() - lastBusyCueAtRef.current > 60_000) {
+          lastBusyCueAtRef.current = Date.now();
+          const spoken = await speakWithBrowserFallback("Goutam, abhi Gemini chat server par load hai, thodi der baad try karo.");
+          if (!spoken) {
+            updateStatus(micOpenRef.current ? "listening" : "idle");
+            resumeUnlimitedListeningRef.current();
+          }
         } else {
           updateStatus(isOnRef.current ? (micOpenRef.current ? "listening" : "idle") : "off");
+          if (isOnRef.current) resumeUnlimitedListeningRef.current();
         }
       } finally {
         utteranceInFlightRef.current = false;
@@ -2379,6 +2473,7 @@ export default function App() {
       readNdjsonStream,
       scheduleStreamingDelta,
       showHeardHint,
+      speakWithBrowserFallback,
       stopSpeechOutput,
       unlockAudio,
       updateStatus,

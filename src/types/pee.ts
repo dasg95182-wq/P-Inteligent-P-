@@ -137,4 +137,10 @@ export interface PeeStateResponse {
   settings: PeeSettings;
   customCricketRules?: CustomCricketRule[];
   elevenLabsAvailable?: boolean;
+  ttsStatus?: {
+    ttsMode: "gemini" | "elevenlabs" | "device_tts";
+    voiceName: MaleVoiceName;
+    geminiTtsReady: boolean;
+    nextRetryAt: number | null;
+  };
 }
