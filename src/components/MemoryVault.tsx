@@ -1,11 +1,14 @@
-import { useMemo, useState, type FormEvent } from "react";
-import { Plus, Search, Sparkles, Trash2 } from "lucide-react";
-import type { MemoryCategory, MemoryItem } from "../types/pee";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Camera, Plus, Search, Sparkles, Trash2, User, UserCheck } from "lucide-react";
+import type { MemoryCategory, MemoryItem, UserIdentityPhoto } from "../types/pee";
 
 interface MemoryVaultProps {
   memories: MemoryItem[];
   onAddMemory: (fact: string, category: MemoryCategory | "auto") => Promise<void>;
   onDeleteMemory: (id: string) => Promise<void>;
+  userPhoto?: UserIdentityPhoto | null;
+  onSaveUserPhoto?: (file: File, name?: string) => Promise<void>;
+  onDeleteUserPhoto?: () => Promise<void>;
 }
 
 interface CategoryStyle {
@@ -99,12 +102,24 @@ export function MemoryVault({
   memories,
   onAddMemory,
   onDeleteMemory,
+  userPhoto = null,
+  onSaveUserPhoto,
+  onDeleteUserPhoto,
 }: MemoryVaultProps) {
   const [filter, setFilter] = useState<"all" | MemoryCategory>("all");
   const [search, setSearch] = useState("");
   const [newFact, setNewFact] = useState("");
   const [newCategory, setNewCategory] = useState<MemoryCategory | "auto">("auto");
   const [saving, setSaving] = useState(false);
+  const [identityName, setIdentityName] = useState(userPhoto?.name || "Goutam");
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const identityPhotoInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (userPhoto?.name) {
+      setIdentityName(userPhoto.name);
+    }
+  }, [userPhoto?.name]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<MemoryCategory, number> = {
@@ -158,6 +173,94 @@ export function MemoryVault({
           P.I automatically sorts memories into Family, Friends, Preferences, Important Dates, Tasks, and Locations—and recognizes your people whenever they ask.
         </p>
       </div>
+
+      {onSaveUserPhoto && (
+        <div className="p-4 sm:p-5 rounded-[26px] liquid-glass flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <input
+            ref={identityPhotoInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) {
+                setUploadingPhoto(true);
+                void onSaveUserPhoto(file, identityName.trim() || "Goutam").finally(() => {
+                  setUploadingPhoto(false);
+                });
+              }
+              e.target.value = "";
+            }}
+          />
+
+          <div className="flex items-center gap-4 min-w-0">
+            {userPhoto ? (
+              <img
+                src={`data:${userPhoto.mimeType};base64,${userPhoto.imageBase64}`}
+                alt={userPhoto.name}
+                className="w-16 h-16 rounded-2xl object-cover ring-2 ring-[var(--hud-border-accent)] shrink-0"
+              />
+            ) : (
+              <div className="w-16 h-16 rounded-2xl liquid-glass-subtle flex items-center justify-center text-slate-300 shrink-0">
+                <User className="w-7 h-7" />
+              </div>
+            )}
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2">
+                {userPhoto && (
+                  <UserCheck className="w-4 h-4 text-emerald-300 shrink-0" />
+                )}
+                <h3 className="font-display text-base font-semibold text-white truncate">
+                  {userPhoto
+                    ? `My Identity Photo · ${userPhoto.name}`
+                    : "Save Your Photo (Face Recognition)"}
+                </h3>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-300/85 leading-relaxed">
+                {userPhoto
+                  ? `P.I aapko ${userPhoto.name} ke roop mein yaad rakhta hai—kisi bhi photo mein aapki shakal dekh kar turant pehchan lega.`
+                  : "Apni photo save karein taaki P.I yaad rakhe ki aap Goutam hain aur kisi bhi photo mein aapko jaldi pehchan sake."}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
+            <input
+              type="text"
+              value={identityName}
+              onChange={(e) => setIdentityName(e.target.value)}
+              placeholder="Goutam"
+              aria-label="Your name"
+              className="w-32 min-h-[44px] px-3.5 py-2 rounded-2xl liquid-input text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[var(--hud-accent-text)]"
+            />
+            <button
+              type="button"
+              disabled={uploadingPhoto}
+              onClick={() => identityPhotoInputRef.current?.click()}
+              className="min-h-[44px] px-4 py-2 rounded-2xl liquid-glass-accent hover:brightness-110 disabled:opacity-50 text-sm font-medium text-white inline-flex items-center justify-center gap-2 transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Camera className="w-4 h-4" />
+              <span>
+                {uploadingPhoto
+                  ? "Saving..."
+                  : userPhoto
+                  ? "Change Photo"
+                  : "Save My Photo"}
+              </span>
+            </button>
+            {userPhoto && onDeleteUserPhoto && (
+              <button
+                type="button"
+                onClick={() => void onDeleteUserPhoto()}
+                aria-label="Remove saved identity photo"
+                className="min-w-[44px] min-h-[44px] px-3 rounded-2xl liquid-glass-btn text-slate-300 hover:text-rose-300 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       <form
         onSubmit={handleSubmit}

@@ -27,6 +27,7 @@ import type {
   PeeStateResponse,
   PeeStatus,
   PhoneAction,
+  UserIdentityPhoto,
   VoiceEmotion,
 } from "./types/pee";
 
@@ -130,6 +131,7 @@ export default function App() {
     text: string;
   } | null>(null);
   const [attachedWebpageUrl, setAttachedWebpageUrl] = useState<string | null>(null);
+  const [userPhoto, setUserPhoto] = useState<UserIdentityPhoto | null>(null);
 
   const isLowPowerActive =
     settings.lowPowerMode === "on" ||
@@ -260,6 +262,7 @@ export default function App() {
         }
         if (Array.isArray(cached.messages)) setMessages(cached.messages);
         if (cached.settings) setSettings(cached.settings);
+        if (cached.userPhoto !== undefined) setUserPhoto(cached.userPhoto ?? null);
       }
     } catch {
       // ignore storage errors
@@ -273,6 +276,7 @@ export default function App() {
         if (Array.isArray(data.messages)) setMessages(data.messages);
         if (Array.isArray(data.actionLogs)) setActionLogs(data.actionLogs);
         if (data.settings) setSettings(data.settings);
+        if (data.userPhoto !== undefined) setUserPhoto(data.userPhoto ?? null);
         setElevenLabsAvailable(Boolean(data.elevenLabsAvailable));
         if (data.ttsStatus) {
           setActiveTtsEngine(data.ttsStatus.ttsMode);
@@ -286,6 +290,7 @@ export default function App() {
               customCricketRules: data.customCricketRules,
               messages: (data.messages || []).slice(-40),
               settings: data.settings,
+              userPhoto: data.userPhoto ?? null,
             })
           );
         } catch {
@@ -1340,25 +1345,139 @@ export default function App() {
     setScreenMode("hud");
   }, [screenMode, stopScreenShare]);
 
-  const handleSelectScreenImage = useCallback((file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result || "");
-      const [meta, base64] = dataUrl.split(",");
-      if (!base64) return;
-      const mimeMatch = meta?.match(/data:([^;]+);/);
-      setUploadedScreen({
-        base64,
-        mimeType: mimeMatch?.[1] || "image/jpeg",
-        previewUrl: dataUrl,
+  const resizeImageFileToBase64 = useCallback(
+    (
+      file: File,
+      maxDimension: number,
+      quality: number
+    ): Promise<{ base64: string; mimeType: string; dataUrl: string }> => {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Could not read selected image."));
+        reader.onload = () => {
+          const rawDataUrl = String(reader.result || "");
+          const [rawMeta, rawBase64] = rawDataUrl.split(",");
+          if (!rawBase64) {
+            reject(new Error("Invalid image file."));
+            return;
+          }
+          const mimeMatch = rawMeta?.match(/data:([^;]+);/);
+          const rawMime = mimeMatch?.[1] || "image/jpeg";
+
+          const img = new Image();
+          img.onerror = () => {
+            resolve({ base64: rawBase64, mimeType: rawMime, dataUrl: rawDataUrl });
+          };
+          img.onload = () => {
+            try {
+              const scale = Math.min(
+                1,
+                maxDimension / Math.max(img.width || 1, img.height || 1)
+              );
+              const targetWidth = Math.max(1, Math.round(img.width * scale));
+              const targetHeight = Math.max(1, Math.round(img.height * scale));
+              const canvas = document.createElement("canvas");
+              canvas.width = targetWidth;
+              canvas.height = targetHeight;
+              const ctx = canvas.getContext("2d");
+              if (!ctx) {
+                resolve({ base64: rawBase64, mimeType: rawMime, dataUrl: rawDataUrl });
+                return;
+              }
+              ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+              const compressedDataUrl = canvas.toDataURL("image/jpeg", quality);
+              const compressedBase64 = compressedDataUrl.split(",")[1];
+              if (!compressedBase64) {
+                resolve({ base64: rawBase64, mimeType: rawMime, dataUrl: rawDataUrl });
+                return;
+              }
+              resolve({
+                base64: compressedBase64,
+                mimeType: "image/jpeg",
+                dataUrl: compressedDataUrl,
+              });
+            } catch {
+              resolve({ base64: rawBase64, mimeType: rawMime, dataUrl: rawDataUrl });
+            }
+          };
+          img.src = rawDataUrl;
+        };
+        reader.readAsDataURL(file);
       });
-    };
-    reader.readAsDataURL(file);
-  }, []);
+    },
+    []
+  );
+
+  const handleSelectScreenImage = useCallback(
+    (file: File) => {
+      void resizeImageFileToBase64(file, 1024, 0.84)
+        .then(({ base64, mimeType, dataUrl }) => {
+          setUploadedScreen({
+            base64,
+            mimeType,
+            previewUrl: dataUrl,
+          });
+        })
+        .catch(() => {
+          setErrorMsg("Photo load nahi ho paayi, dobara try karein.");
+        });
+    },
+    [resizeImageFileToBase64]
+  );
 
   const handleClearUploadedScreen = useCallback(() => {
     setUploadedScreen(null);
   }, []);
+
+  const handleSaveUserPhoto = useCallback(
+    async (file: File, name = "Goutam") => {
+      setErrorMsg(null);
+      try {
+        const { base64, mimeType } = await resizeImageFileToBase64(file, 512, 0.82);
+        const res = await fetch("/api/pee/user-photo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: name.trim() || "Goutam",
+            imageBase64: base64,
+            mimeType,
+          }),
+        });
+        const data = (await res.json()) as {
+          userPhoto?: UserIdentityPhoto | null;
+          memories?: MemoryItem[];
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(data.error || "Could not save your photo.");
+        }
+        if (data.userPhoto !== undefined) setUserPhoto(data.userPhoto ?? null);
+        if (Array.isArray(data.memories)) setMemories(data.memories);
+        const savedName = data.userPhoto?.name || name.trim() || "Goutam";
+        showHeardHint(
+          `${savedName} ki photo save ho gayi! Ab P aapko kisi bhi photo mein pehchan lega.`,
+          5000
+        );
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : "Could not save your photo.");
+      }
+    },
+    [resizeImageFileToBase64, showHeardHint]
+  );
+
+  const handleDeleteUserPhoto = useCallback(async () => {
+    setErrorMsg(null);
+    const res = await fetch("/api/pee/user-photo", { method: "DELETE" });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        userPhoto?: UserIdentityPhoto | null;
+        memories?: MemoryItem[];
+      };
+      setUserPhoto(data.userPhoto ?? null);
+      if (Array.isArray(data.memories)) setMemories(data.memories);
+      showHeardHint("Saved user identity photo hata di gayi.", 3500);
+    }
+  }, [showHeardHint]);
 
   const handleSelectDocumentFile = useCallback((file: File) => {
     if (file.size > 512 * 1024) {
@@ -1692,6 +1811,7 @@ export default function App() {
             timezone,
             screenImageBase64: screenFrame?.base64,
             screenMimeType: screenFrame?.mimeType,
+            isUploadedPhoto: Boolean(uploadedScreen),
             documentName: attachedDocument?.name,
             documentText: attachedDocument?.text,
             webpageUrl: attachedWebpageUrl || undefined,
@@ -1765,6 +1885,9 @@ export default function App() {
               if (Array.isArray(ev.memories)) setMemories(ev.memories as MemoryItem[]);
               if (Array.isArray(ev.actionLogs)) setActionLogs(ev.actionLogs as PhoneAction[]);
               if (ev.settings) setSettings(ev.settings as PeeSettings);
+              if (ev.userPhoto !== undefined) {
+                setUserPhoto((ev.userPhoto as UserIdentityPhoto | null) ?? null);
+              }
             }
             if (ev.type === "audio_done") {
               audioFinalized = true;
@@ -2283,6 +2406,7 @@ export default function App() {
                 timezone,
                 screenImageBase64: screenFrame?.base64,
                 screenMimeType: screenFrame?.mimeType,
+                isUploadedPhoto: Boolean(uploadedScreen),
                 lowBandwidth: isSlowNetworkRef.current,
                 stream: true,
               }),
@@ -2375,6 +2499,9 @@ export default function App() {
                 if (Array.isArray(ev.memories)) setMemories(ev.memories as MemoryItem[]);
                 if (Array.isArray(ev.actionLogs)) setActionLogs(ev.actionLogs as PhoneAction[]);
                 if (ev.settings) setSettings(ev.settings as PeeSettings);
+                if (ev.userPhoto !== undefined) {
+                  setUserPhoto((ev.userPhoto as UserIdentityPhoto | null) ?? null);
+                }
               }
               if (ev.type === "audio_done") {
                 audioFinalized = true;
@@ -2977,6 +3104,9 @@ export default function App() {
             onSelectDocumentFile={handleSelectDocumentFile}
             onSetAttachedWebpageUrl={setAttachedWebpageUrl}
             onClearAttachedExternal={handleClearAttachedExternal}
+            userPhoto={userPhoto}
+            onSaveUserPhoto={handleSaveUserPhoto}
+            onDeleteUserPhoto={handleDeleteUserPhoto}
           />
         )}
 
@@ -2985,6 +3115,9 @@ export default function App() {
             memories={memories}
             onAddMemory={handleAddMemory}
             onDeleteMemory={handleDeleteMemory}
+            userPhoto={userPhoto}
+            onSaveUserPhoto={handleSaveUserPhoto}
+            onDeleteUserPhoto={handleDeleteUserPhoto}
           />
         )}
 

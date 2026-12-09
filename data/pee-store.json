@@ -93,7 +93,8 @@
     "hudPaletteMode": "auto",
     "announceIncomingMsgs": true,
     "autoReplyEnabled": false,
-    "timezone": "Asia/Calcutta"
+    "timezone": "Asia/Kolkata"
   },
+  "userPhoto": null,
   "customCricketRules": []
 }

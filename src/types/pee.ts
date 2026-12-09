@@ -96,6 +96,11 @@ export interface ExternalSourceMeta {
   guardActive: boolean;
 }
 
+export interface GroundingSource {
+  title: string;
+  uri: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "pee";
@@ -105,6 +110,7 @@ export interface ChatMessage {
   sentiment?: UserSentiment;
   hasScreenView?: boolean;
   externalSource?: ExternalSourceMeta;
+  groundingSources?: GroundingSource[];
   incomingNotification?: IncomingNotificationMeta;
   actions?: PhoneAction[];
   memorySaved?: string[];
@@ -130,11 +136,19 @@ export interface PeeSettings {
   timezone?: string;
 }
 
+export interface UserIdentityPhoto {
+  name: string;
+  imageBase64: string;
+  mimeType: string;
+  updatedAt: string;
+}
+
 export interface PeeStateResponse {
   memories: MemoryItem[];
   messages: ChatMessage[];
   actionLogs: PhoneAction[];
   settings: PeeSettings;
+  userPhoto?: UserIdentityPhoto | null;
   customCricketRules?: CustomCricketRule[];
   elevenLabsAvailable?: boolean;
   ttsStatus?: {

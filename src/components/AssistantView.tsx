@@ -7,6 +7,13 @@ import {
   Smartphone,
   Shield,
   Camera,
+  Plus,
+  Monitor,
+  MonitorOff,
+  ImagePlus,
+  UserCheck,
+  UserPlus,
+  X,
 } from "lucide-react";
 import { VoiceOrb } from "./VoiceOrb";
 import type {
@@ -14,6 +21,7 @@ import type {
   HudPalettePhase,
   PeeSettings,
   PeeStatus,
+  UserIdentityPhoto,
   VoiceEmotion,
 } from "../types/pee";
 
@@ -55,6 +63,9 @@ interface AssistantViewProps {
   onSelectDocumentFile?: (file: File) => void;
   onSetAttachedWebpageUrl?: (url: string | null) => void;
   onClearAttachedExternal?: () => void;
+  userPhoto?: UserIdentityPhoto | null;
+  onSaveUserPhoto?: (file: File, name?: string) => Promise<void>;
+  onDeleteUserPhoto?: () => Promise<void>;
 }
 
 const INITIAL_VISIBLE_MESSAGES = 50;
@@ -136,6 +147,24 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
           </div>
         )}
 
+        {msg.groundingSources && msg.groundingSources.length > 0 && (
+          <div className="mt-2.5 pt-2 liquid-line-t flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300/85">
+            <span className="font-medium text-[var(--hud-accent-text)]">Sources:</span>
+            {msg.groundingSources.map((src, idx) => (
+              <a
+                key={`${src.uri}-${idx}`}
+                href={src.uri}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 hover:text-white underline decoration-white/25 underline-offset-2 transition-colors max-w-[200px]"
+              >
+                <span className="truncate">{src.title}</span>
+                <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-75" />
+              </a>
+            ))}
+          </div>
+        )}
+
         {msg.role === "pee" && !isStreaming && (
           <div className="mt-2 pt-2 liquid-line-t flex items-center justify-end">
             <button
@@ -210,16 +239,49 @@ export function AssistantView({
   screenMode,
   screenStream,
   screenVideoRef,
+  uploadedScreen,
   onTogglePower,
   onSendMessage,
   onReplayVoice,
+  onToggleScreenShare,
+  onSelectScreenImage,
+  onClearUploadedScreen,
   onOpenQrScanner,
   attachedDocument = null,
   attachedWebpageUrl = null,
+  userPhoto = null,
+  onSaveUserPhoto,
 }: AssistantViewProps) {
   const [inputText, setInputText] = useState("");
   const [showAllMessages, setShowAllMessages] = useState(false);
+  const [isPlusMenuOpen, setIsPlusMenuOpen] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const plusMenuRef = useRef<HTMLDivElement | null>(null);
+  const screenFileInputRef = useRef<HTMLInputElement | null>(null);
+  const identityFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isPlusMenuOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        plusMenuRef.current &&
+        !plusMenuRef.current.contains(event.target as Node)
+      ) {
+        setIsPlusMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsPlusMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isPlusMenuOpen]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "auto" });
@@ -234,11 +296,17 @@ export function AssistantView({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (status === "thinking") return;
-    const hasAttached = Boolean(attachedDocument || attachedWebpageUrl);
+    const hasAttached = Boolean(uploadedScreen || attachedDocument || attachedWebpageUrl);
     if (!inputText.trim() && !hasAttached) return;
     const text =
       inputText.trim() ||
-      (settings.language === "or"
+      (uploadedScreen
+        ? settings.language === "or"
+          ? "ଏହି ଫଟୋ ବିଷୟରେ ବିସ୍ତାରରେ କୁହ ଏବଂ ଏଥିରେ କିଏ ଅଛନ୍ତି ଚିହ୍ନଟ କର।"
+          : settings.language === "hi"
+          ? "इस फोटो के बारे में विस्तार से बताओ और पहचानो कि इसमें कौन है।"
+          : "Describe this photo in detail and check who is in it."
+        : settings.language === "or"
         ? "ଏହାକୁ ପଢ଼ି ଏହାର ମୁଖ୍ୟ କଥା ସରଳ ଭାଷାରେ କୁହ।"
         : settings.language === "hi"
         ? "इसे पढ़कर मुख्य बातें सरल भाषा में बताओ।"
@@ -369,10 +437,215 @@ export function AssistantView({
           <div ref={endRef} />
         </div>
 
+        {(screenMode !== "off" || uploadedScreen) && (
+          <div className="px-4 py-2 liquid-line-t bg-white/[0.02] flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2.5 min-w-0 text-[var(--hud-accent-text)]">
+              {uploadedScreen ? (
+                <img
+                  src={uploadedScreen.previewUrl}
+                  alt="Shared screen preview"
+                  className="w-7 h-7 rounded-lg object-cover border border-white/20 shrink-0"
+                />
+              ) : (
+                <Monitor className="w-4 h-4 shrink-0" />
+              )}
+              <span className="truncate">
+                {[
+                  screenMode === "live"
+                    ? "Live screen sharing active"
+                    : screenMode === "hud"
+                    ? "HUD screen share active"
+                    : null,
+                  uploadedScreen ? "Photo attached" : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {screenMode !== "off" && (
+                <button
+                  type="button"
+                  onClick={() => void onToggleScreenShare()}
+                  className="min-h-[36px] px-2.5 rounded-xl text-xs font-medium text-slate-200 hover:text-white hover:bg-white/10 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Stop Share
+                </button>
+              )}
+              {uploadedScreen && (
+                <button
+                  type="button"
+                  onClick={onClearUploadedScreen}
+                  aria-label="Remove attached photo"
+                  className="min-w-[36px] min-h-[36px] px-2 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 inline-flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         <form
           onSubmit={handleSubmit}
-          className="p-3 sm:p-4 liquid-line-t bg-white/[0.03] backdrop-blur-xl flex items-center gap-2 transition-colors duration-500"
+          className="p-3 sm:p-4 liquid-line-t bg-white/[0.03] backdrop-blur-xl flex items-center gap-2 transition-colors duration-500 relative"
         >
+          <div ref={plusMenuRef} className="relative shrink-0">
+            <input
+              ref={screenFileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  onSelectScreenImage(file);
+                }
+                e.target.value = "";
+              }}
+            />
+
+            <input
+              ref={identityFileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file && onSaveUserPhoto) {
+                  void onSaveUserPhoto(file, userPhoto?.name || "Goutam");
+                }
+                e.target.value = "";
+              }}
+            />
+
+            {isPlusMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Screen share and photo options"
+                className="absolute bottom-full left-0 mb-2.5 w-64 rounded-2xl liquid-glass p-1.5 z-30 shadow-2xl space-y-1"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsPlusMenuOpen(false);
+                    void onToggleScreenShare();
+                  }}
+                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left text-sm transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hud-accent-text)] ${
+                    screenMode !== "off"
+                      ? "bg-[var(--hud-accent-soft)] text-[var(--hud-accent-text)]"
+                      : "text-slate-100 hover:bg-white/10"
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    {screenMode === "off" ? (
+                      <Monitor className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <MonitorOff className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>
+                      {screenMode === "off"
+                        ? "Screen Share"
+                        : "Stop Screen Share"}
+                    </span>
+                  </span>
+                  <span className="text-[11px] opacity-75">
+                    {screenMode === "off"
+                      ? "Live"
+                      : screenMode === "live"
+                      ? "Live"
+                      : "HUD"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsPlusMenuOpen(false);
+                    screenFileInputRef.current?.click();
+                  }}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-left text-sm text-slate-100 hover:bg-white/10 transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hud-accent-text)]"
+                >
+                  <ImagePlus className="w-4 h-4 shrink-0 text-slate-300" />
+                  <span>Upload Photo</span>
+                </button>
+
+                {onSaveUserPhoto && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsPlusMenuOpen(false);
+                      identityFileInputRef.current?.click();
+                    }}
+                    className={`w-full min-h-[44px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left text-sm transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hud-accent-text)] ${
+                      userPhoto
+                        ? "text-[var(--hud-accent-text)] hover:bg-white/10"
+                        : "text-slate-100 hover:bg-white/10"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      {userPhoto ? (
+                        <UserCheck className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <UserPlus className="w-4 h-4 shrink-0 text-slate-300" />
+                      )}
+                      <span className="truncate">
+                        {userPhoto
+                          ? `Update My Photo (${userPhoto.name})`
+                          : "Save My Photo (Goutam)"}
+                      </span>
+                    </span>
+                    {userPhoto && (
+                      <img
+                        src={`data:${userPhoto.mimeType};base64,${userPhoto.imageBase64}`}
+                        alt={userPhoto.name}
+                        className="w-5 h-5 rounded-full object-cover ring-1 ring-white/30 shrink-0"
+                      />
+                    )}
+                  </button>
+                )}
+
+                {uploadedScreen && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsPlusMenuOpen(false);
+                      onClearUploadedScreen();
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-left text-sm text-rose-200 hover:bg-white/10 transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hud-accent-text)]"
+                  >
+                    <X className="w-4 h-4 shrink-0" />
+                    <span>Remove Photo</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setIsPlusMenuOpen((prev) => !prev)}
+              aria-label="Screen share and photo options"
+              aria-expanded={isPlusMenuOpen}
+              aria-haspopup="menu"
+              title="Screen share & photos"
+              className={`min-w-[44px] min-h-[44px] px-3 rounded-2xl liquid-glass-btn flex items-center justify-center transition-all shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--hud-accent-text)] ${
+                screenMode !== "off" || uploadedScreen
+                  ? "border-[var(--hud-border-accent)] text-[var(--hud-accent-text)]"
+                  : "text-slate-200 hover:text-white"
+              }`}
+            >
+              <Plus
+                className={`w-4 h-4 transition-transform duration-200 ${
+                  isPlusMenuOpen ? "rotate-45" : "rotate-0"
+                }`}
+              />
+            </button>
+          </div>
+
           <input
             type="text"
             value={inputText}
@@ -384,7 +657,7 @@ export function AssistantView({
                 ? 'P Active · Boliye (band karne ke liye "mute" bolein)...'
                 : 'Mic On · Shuru karne ke liye "P" bolein...'
             }
-            className="flex-1 min-h-[44px] px-4 py-2 rounded-2xl liquid-input text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[var(--hud-accent-text)]"
+            className="flex-1 min-w-0 min-h-[44px] px-4 py-2 rounded-2xl liquid-input text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[var(--hud-accent-text)]"
           />
 
           <button
@@ -401,7 +674,10 @@ export function AssistantView({
             type="submit"
             disabled={
               status === "thinking" ||
-              (!inputText.trim() && !attachedDocument && !attachedWebpageUrl)
+              (!inputText.trim() &&
+                !uploadedScreen &&
+                !attachedDocument &&
+                !attachedWebpageUrl)
             }
             aria-label="Send message"
             className="min-w-[44px] min-h-[44px] px-4 rounded-2xl liquid-glass-accent hover:brightness-110 disabled:opacity-40 text-white flex items-center justify-center transition-all shrink-0 cursor-pointer"
