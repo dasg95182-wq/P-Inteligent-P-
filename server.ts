@@ -7,7 +7,7 @@ import net from "net";
 import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, ThinkingLevel, Type, type FunctionDeclaration } from "@google/genai";
-import { CRICKET_RULES_DATA, searchCricketRulesForPrompt } from "./src/data/cricketRules";
+import { CRICKET_RULES_DATA, searchCricketRulesForPrompt } from "./src/data/cricketRules.ts";
 
 dotenv.config();
 
