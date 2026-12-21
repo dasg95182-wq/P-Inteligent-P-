@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { Eye, EyeOff, ExternalLink, KeyRound, Trash2 } from "lucide-react";
 import { HUD_PALETTE_META } from "../utils/hudTheme";
+import { maskApiKey } from "../utils/apiKey";
 import type {
   HudPaletteMode,
   HudPalettePhase,
@@ -24,6 +26,9 @@ interface SettingsViewProps {
     preview?: string;
   }) => Promise<void>;
   onTestLowBatteryAlert: () => Promise<void>;
+  apiKey: string;
+  onChangeApiKey: (nextKey: string) => void;
+  onDeleteApiKey: () => void;
 }
 
 const MALE_VOICES: { id: MaleVoiceName; label: string }[] = [
@@ -71,6 +76,9 @@ export function SettingsView({
   onUpdateSettings,
   onAnnounceIncomingMessage,
   onTestLowBatteryAlert,
+  apiKey,
+  onChangeApiKey,
+  onDeleteApiKey,
 }: SettingsViewProps) {
   const initialIntensity =
     typeof settings.banterIntensity === "number"
@@ -82,6 +90,11 @@ export function SettingsView({
   const [sliderValue, setSliderValue] = useState<number>(initialIntensity);
   const [testSender, setTestSender] = useState("");
   const [testApp, setTestApp] = useState("WhatsApp");
+  const [isEditingKey, setIsEditingKey] = useState(false);
+  const [draftKey, setDraftKey] = useState("");
+  const [showDraftKey, setShowDraftKey] = useState(false);
+  const [keyError, setKeyError] = useState<string | null>(null);
+  const [keySavedNotice, setKeySavedNotice] = useState(false);
   const debounceRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -633,6 +646,132 @@ export function SettingsView({
               >
                 Test &lt;15% Alert
               </button>
+            </div>
+
+            <div className="pt-3 liquid-line-t space-y-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-white flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-[var(--hud-accent-text)] shrink-0" />
+                    <span>Gemini API Key</span>
+                  </p>
+                  <p className="text-xs text-slate-300/80 font-mono-tabular truncate">
+                    {keySavedNotice
+                      ? "Key updated on this device."
+                      : `Saved on this device (${maskApiKey(apiKey)})`}
+                  </p>
+                </div>
+                {!isEditingKey && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftKey("");
+                      setKeyError(null);
+                      setKeySavedNotice(false);
+                      setShowDraftKey(false);
+                      setIsEditingKey(true);
+                    }}
+                    className="min-h-[36px] px-3.5 py-1.5 rounded-2xl liquid-glass-btn text-xs font-medium text-white transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Change key
+                  </button>
+                )}
+              </div>
+
+              {isEditingKey && (
+                <div className="p-3.5 rounded-2xl liquid-glass-subtle space-y-2.5">
+                  <div className="relative">
+                    <input
+                      type={showDraftKey ? "text" : "password"}
+                      value={draftKey}
+                      onChange={(e) => {
+                        setDraftKey(e.target.value);
+                        if (keyError) setKeyError(null);
+                      }}
+                      placeholder="Enter your Gemini API key"
+                      aria-label="Enter your Gemini API key"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="w-full min-h-[42px] pl-3.5 pr-11 py-2 rounded-2xl liquid-input text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-[var(--hud-accent-text)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowDraftKey((prev) => !prev)}
+                      aria-label={showDraftKey ? "Hide API key" : "Show API key"}
+                      className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[34px] min-h-[34px] rounded-xl flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                    >
+                      {showDraftKey ? (
+                        <EyeOff className="w-3.5 h-3.5" />
+                      ) : (
+                        <Eye className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
+
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] text-[var(--hud-accent-text)] hover:text-white underline decoration-white/25 underline-offset-2 transition-colors"
+                  >
+                    <span>Get a free key at aistudio.google.com/apikey</span>
+                    <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                  </a>
+
+                  {keyError && (
+                    <p role="alert" className="text-xs text-rose-300">
+                      {keyError}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsEditingKey(false);
+                        setDraftKey("");
+                        setKeyError(null);
+                        onDeleteApiKey();
+                      }}
+                      className="min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-medium text-rose-300 hover:text-rose-200 hover:bg-white/5 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete key</span>
+                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEditingKey(false);
+                          setDraftKey("");
+                          setKeyError(null);
+                        }}
+                        className="min-h-[36px] px-3 py-1.5 rounded-xl liquid-glass-btn text-xs text-slate-200 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const trimmed = draftKey.trim();
+                          if (!trimmed) {
+                            setKeyError("Please enter your Gemini API key.");
+                            return;
+                          }
+                          onChangeApiKey(trimmed);
+                          setDraftKey("");
+                          setKeyError(null);
+                          setIsEditingKey(false);
+                          setKeySavedNotice(true);
+                        }}
+                        className="min-h-[36px] px-4 py-1.5 rounded-xl liquid-glass-accent hover:brightness-110 text-xs font-medium text-white cursor-pointer"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </section>

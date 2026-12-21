@@ -8,7 +8,15 @@ import { PhoneAppsHub } from "./components/PhoneAppsHub";
 import { SettingsView } from "./components/SettingsView";
 import { AndroidSetupGuide } from "./components/AndroidSetupGuide";
 import { QrScannerModal } from "./components/QrScannerModal";
+import { ApiKeyGate } from "./components/ApiKeyGate";
 import { HUD_PALETTE_META, resolveHudPalettePhase } from "./utils/hudTheme";
+import {
+  clearStoredGeminiApiKey,
+  getGeminiAuthHeaders,
+  getStoredGeminiApiKey,
+  isKeyOrQuotaMessage,
+  setStoredGeminiApiKey,
+} from "./utils/apiKey";
 import {
   hasHumanSpeech,
   isSilentMicSupported,
@@ -132,6 +140,7 @@ export default function App() {
   } | null>(null);
   const [attachedWebpageUrl, setAttachedWebpageUrl] = useState<string | null>(null);
   const [userPhoto, setUserPhoto] = useState<UserIdentityPhoto | null>(null);
+  const [apiKey, setApiKey] = useState<string>(() => getStoredGeminiApiKey());
 
   const isLowPowerActive =
     settings.lowPowerMode === "on" ||
@@ -144,6 +153,7 @@ export default function App() {
   const alwaysOnMicEnabled = settings.alwaysOnMic ?? true;
 
   const isOnRef = useRef(false);
+  const apiKeyRef = useRef(apiKey);
   const micOpenRef = useRef(false);
   const isSlowNetworkRef = useRef(isSlowNetwork);
   const statusRef = useRef<PeeStatus>("off");
@@ -191,6 +201,10 @@ export default function App() {
   useEffect(() => {
     isOnRef.current = isOn;
   }, [isOn]);
+
+  useEffect(() => {
+    apiKeyRef.current = apiKey;
+  }, [apiKey]);
 
   useEffect(() => {
     micOpenRef.current = isMicOpen;
@@ -268,7 +282,9 @@ export default function App() {
       // ignore storage errors
     }
 
-    fetch("/api/pee/state")
+    fetch("/api/pee/state", {
+      headers: getGeminiAuthHeaders(apiKeyRef.current),
+    })
       .then((res) => res.json())
       .then((data: PeeStateResponse) => {
         if (Array.isArray(data.memories)) setMemories(data.memories);
@@ -1003,7 +1019,10 @@ export default function App() {
         if (!base64 && options?.allowFetch) {
           const res = await fetch("/api/pee/speak", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              ...getGeminiAuthHeaders(apiKeyRef.current),
+            },
             body: JSON.stringify({
               text,
               voiceName: settings.voiceName,
@@ -1184,12 +1203,19 @@ export default function App() {
   );
 
   const preloadVoiceCues = useCallback(async (forceRefresh = false) => {
+    if (!apiKeyRef.current) return;
     if (cuesPreloadedRef.current && !forceRefresh) return;
     cuesPreloadedRef.current = true;
     try {
-      const res = await fetch("/api/pee/cues");
+      const res = await fetch("/api/pee/cues", {
+        headers: getGeminiAuthHeaders(apiKeyRef.current),
+      });
       if (!res.ok) {
         cuesPreloadedRef.current = false;
+        if (res.status === 401) {
+          const errData = (await res.json().catch(() => ({}))) as { error?: string };
+          if (errData.error) setErrorMsg(errData.error);
+        }
         return;
       }
       const data = (await res.json()) as Partial<
@@ -1218,26 +1244,34 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!apiKey) return;
     cueAudioCacheRef.current = {};
     cuesPreloadedRef.current = false;
     void preloadVoiceCues(true);
-  }, [preloadVoiceCues, settings.language, settings.ttsProvider, settings.voiceName]);
+  }, [apiKey, preloadVoiceCues, settings.language, settings.ttsProvider, settings.voiceName]);
 
   // Automatically probe and switch back to Gemini TTS (Fenrir) as soon as quota recovers
   useEffect(() => {
-    if (activeTtsEngine !== "device_tts" || settings.ttsProvider === "elevenlabs") {
+    if (!apiKey || activeTtsEngine !== "device_tts" || settings.ttsProvider === "elevenlabs") {
       return;
     }
     let cancelled = false;
     const probeRecovery = async () => {
       try {
-        const res = await fetch("/api/pee/tts-status?probe=1");
+        const res = await fetch("/api/pee/tts-status?probe=1", {
+          headers: getGeminiAuthHeaders(apiKeyRef.current),
+        });
         if (!res.ok || cancelled) return;
         const data = (await res.json()) as {
           ttsMode?: "gemini" | "elevenlabs" | "device_tts";
           geminiTtsReady?: boolean;
           nextRetryAt?: number | null;
+          error?: string | null;
         };
+        if (data.error && !cancelled) {
+          setErrorMsg(data.error);
+          return;
+        }
         ttsNextRetryAtRef.current = data.nextRetryAt ?? null;
         if (!cancelled && data.geminiTtsReady && data.ttsMode === "gemini") {
           setActiveTtsEngine("gemini");
@@ -1268,7 +1302,7 @@ export default function App() {
       window.clearTimeout(firstTimer);
       window.clearInterval(intervalId);
     };
-  }, [activeTtsEngine, preloadVoiceCues, settings.ttsProvider]);
+  }, [activeTtsEngine, apiKey, preloadVoiceCues, settings.ttsProvider]);
 
   const playInstantCue = useCallback(
     async (cueKey: CueKey) => {
@@ -1804,7 +1838,10 @@ export default function App() {
         const screenFrame = captureCurrentScreenFrame();
         const res = await fetch("/api/pee/chat", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...getGeminiAuthHeaders(apiKeyRef.current),
+          },
           signal: abortController.signal,
           body: JSON.stringify({
             text,
@@ -1928,7 +1965,12 @@ export default function App() {
         }
         const msg = err instanceof Error ? err.message : "Failed to reach P.I.";
         setErrorMsg(msg);
-        if (isOnRef.current && !isPausedRef.current && Date.now() - lastBusyCueAtRef.current > 60_000) {
+        if (
+          isOnRef.current &&
+          !isPausedRef.current &&
+          !isKeyOrQuotaMessage(msg) &&
+          Date.now() - lastBusyCueAtRef.current > 60_000
+        ) {
           lastBusyCueAtRef.current = Date.now();
           const spoken = await speakWithBrowserFallback("Goutam, abhi Gemini chat server par load hai, thodi der baad try karo.");
           if (!spoken) {
@@ -1937,7 +1979,9 @@ export default function App() {
           }
         } else {
           updateStatus(isOnRef.current ? (micOpenRef.current ? "listening" : "idle") : "off");
-          if (isOnRef.current) resumeUnlimitedListeningRef.current();
+          if (isOnRef.current && !isKeyOrQuotaMessage(msg)) {
+            resumeUnlimitedListeningRef.current();
+          }
         }
       }
     },
@@ -1986,7 +2030,10 @@ export default function App() {
           Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
         const res = await fetch("/api/pee/qr-scan", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...getGeminiAuthHeaders(apiKeyRef.current),
+          },
           signal: abortController.signal,
           body: JSON.stringify({ qrText, timezone, stream: true }),
         });
@@ -2105,7 +2152,10 @@ export default function App() {
       try {
         const res = await fetch("/api/pee/incoming-message", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...getGeminiAuthHeaders(apiKeyRef.current),
+          },
           body: JSON.stringify({ ...payload, fromBrowser: true }),
         });
         const data = await res.json();
@@ -2147,7 +2197,10 @@ export default function App() {
           Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
         const res = await fetch("/api/pee/battery-alert", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...getGeminiAuthHeaders(apiKeyRef.current),
+          },
           body: JSON.stringify({
             level: levelOverride ?? batteryLevel ?? 14,
             isCharging,
@@ -2312,7 +2365,10 @@ export default function App() {
           try {
             res = await fetch("/api/pee/wake-check", {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: {
+                "Content-Type": "application/json",
+                ...getGeminiAuthHeaders(apiKeyRef.current),
+              },
               signal: wakeController.signal,
               body: JSON.stringify({ audioBase64: base64, mimeType: "audio/wav" }),
             });
@@ -2332,6 +2388,11 @@ export default function App() {
           }
 
           if (!res || !res.ok) {
+            if (res && (res.status === 401 || res.status === 429)) {
+              const errData = (await res.json().catch(() => ({}))) as { error?: string };
+              if (errData.error) setErrorMsg(errData.error);
+              return;
+            }
             if (isCrispForegroundWake && !micOpenRef.current) {
               setHeardHint(null);
               utteranceInFlightRef.current = false;
@@ -2398,7 +2459,10 @@ export default function App() {
           try {
             res = await fetch("/api/pee/voice-chat", {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: {
+                "Content-Type": "application/json",
+                ...getGeminiAuthHeaders(apiKeyRef.current),
+              },
               signal: abortController.signal,
               body: JSON.stringify({
                 audioBase64: base64,
@@ -2542,7 +2606,10 @@ export default function App() {
         // Attached doc/webpage uses transcribe -> handleSendMessage
         const res = await fetch("/api/pee/transcribe", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...getGeminiAuthHeaders(apiKeyRef.current),
+          },
           body: JSON.stringify({ audioBase64: base64, mimeType: "audio/wav" }),
         });
         const data = (await res.json()) as { text?: string; error?: string };
@@ -2570,7 +2637,12 @@ export default function App() {
         }
         const msg = err instanceof Error ? err.message : "Could not process voice.";
         setErrorMsg(msg);
-        if (isOnRef.current && !isPausedRef.current && Date.now() - lastBusyCueAtRef.current > 60_000) {
+        if (
+          isOnRef.current &&
+          !isPausedRef.current &&
+          !isKeyOrQuotaMessage(msg) &&
+          Date.now() - lastBusyCueAtRef.current > 60_000
+        ) {
           lastBusyCueAtRef.current = Date.now();
           const spoken = await speakWithBrowserFallback("Goutam, abhi Gemini chat server par load hai, thodi der baad try karo.");
           if (!spoken) {
@@ -2579,7 +2651,9 @@ export default function App() {
           }
         } else {
           updateStatus(isOnRef.current ? (micOpenRef.current ? "listening" : "idle") : "off");
-          if (isOnRef.current) resumeUnlimitedListeningRef.current();
+          if (isOnRef.current && !isKeyOrQuotaMessage(msg)) {
+            resumeUnlimitedListeningRef.current();
+          }
         }
       } finally {
         utteranceInFlightRef.current = false;
@@ -3003,6 +3077,45 @@ export default function App() {
     }
   }, []);
 
+  const handleSaveApiKey = useCallback((nextKey: string) => {
+    const trimmed = nextKey.trim();
+    if (!trimmed) return;
+    setStoredGeminiApiKey(trimmed);
+    apiKeyRef.current = trimmed;
+    setApiKey(trimmed);
+    setErrorMsg(null);
+    cueAudioCacheRef.current = {};
+    cuesPreloadedRef.current = false;
+    ttsNextRetryAtRef.current = null;
+    setActiveTtsEngine("gemini");
+  }, []);
+
+  const handleDeleteApiKey = useCallback(() => {
+    if (streamAbortRef.current) {
+      streamAbortRef.current.abort();
+      streamAbortRef.current = null;
+    }
+    stopListening();
+    stopSpeechOutput();
+    clearStreamingDraft();
+    setIsOn(false);
+    isOnRef.current = false;
+    setIsMicOpen(false);
+    micOpenRef.current = false;
+    updateStatus("off");
+    clearStoredGeminiApiKey();
+    apiKeyRef.current = "";
+    setApiKey("");
+    setErrorMsg(null);
+    cueAudioCacheRef.current = {};
+    cuesPreloadedRef.current = false;
+    ttsNextRetryAtRef.current = null;
+  }, [clearStreamingDraft, stopListening, stopSpeechOutput, updateStatus]);
+
+  if (!apiKey) {
+    return <ApiKeyGate onSaveKey={handleSaveApiKey} />;
+  }
+
   return (
     <div className="relative min-h-dvh flex flex-col text-[#F0F3F8] transition-colors duration-500">
       <EdgeRgbVisualizer
@@ -3154,6 +3267,9 @@ export default function App() {
             onUpdateSettings={handleUpdateSettings}
             onAnnounceIncomingMessage={handleAnnounceIncomingMessage}
             onTestLowBatteryAlert={() => handleTriggerLowBatteryAlert(14)}
+            apiKey={apiKey}
+            onChangeApiKey={handleSaveApiKey}
+            onDeleteApiKey={handleDeleteApiKey}
           />
         )}
 

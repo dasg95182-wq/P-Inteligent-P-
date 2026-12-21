@@ -672,39 +672,47 @@ function writeStore(store: PeeStore): void {
     });
 }
 
-let cachedAiClient: { key: string; client: GoogleGenAI } | null = null;
-let cachedTtsAiClient: { key: string; client: GoogleGenAI } | null = null;
+const aiClientKeyHashes = new WeakMap<GoogleGenAI, string>();
 
-function getAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error("GEMINI_API_KEY is missing. Please configure it in Settings > Secrets.");
-  }
-  if (cachedAiClient && cachedAiClient.key === apiKey) {
-    return cachedAiClient.client;
+function sanitizeErrorForLog(raw: string): string {
+  return raw
+    .replace(/AIza[0-9A-Za-z\-_]{20,}/g, "[REDACTED_KEY]")
+    .replace(/([?&]key=)[^&\s"']+/gi, "$1[REDACTED_KEY]");
+}
+
+function getKeyFingerprint(apiKey: string): string {
+  return crypto.createHash("sha256").update(apiKey).digest("hex").slice(0, 12);
+}
+
+function extractRequestGeminiKey(req: express.Request): string {
+  const headerVal = req.get("x-gemini-api-key");
+  return typeof headerVal === "string" ? headerVal.trim() : "";
+}
+
+function getAiClient(apiKey: string): GoogleGenAI {
+  const trimmed = (apiKey || "").trim();
+  if (!trimmed) {
+    throw new Error("GEMINI_API_KEY is missing");
   }
   const client = new GoogleGenAI({
-    apiKey,
+    apiKey: trimmed,
     httpOptions: {
       headers: {
         "User-Agent": "aistudio-build",
       },
     },
   });
-  cachedAiClient = { key: apiKey, client };
+  aiClientKeyHashes.set(client, getKeyFingerprint(trimmed));
   return client;
 }
 
-function getTtsAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error("GEMINI_API_KEY is missing. Please configure it in Settings > Secrets.");
-  }
-  if (cachedTtsAiClient && cachedTtsAiClient.key === apiKey) {
-    return cachedTtsAiClient.client;
+function getTtsAiClient(apiKey: string): GoogleGenAI {
+  const trimmed = (apiKey || "").trim();
+  if (!trimmed) {
+    throw new Error("GEMINI_API_KEY is missing");
   }
   const client = new GoogleGenAI({
-    apiKey,
+    apiKey: trimmed,
     apiVersion: "v1beta",
     httpOptions: {
       headers: {
@@ -712,8 +720,26 @@ function getTtsAiClient(): GoogleGenAI {
       },
     },
   });
-  cachedTtsAiClient = { key: apiKey, client };
+  aiClientKeyHashes.set(client, getKeyFingerprint(trimmed));
   return client;
+}
+
+function getClientKeyHash(client: GoogleGenAI): string {
+  return aiClientKeyHashes.get(client) ?? "anon";
+}
+
+function scopedKey(keyHash: string, model: string): string {
+  return `${keyHash}:${model}`;
+}
+
+function setBoundedMap<T>(map: Map<string, T>, key: string, value: T, max = 300): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= max) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
 }
 
 function buildAppUriAndPackage(
@@ -1608,11 +1634,11 @@ async function withRetry<T>(fn: () => Promise<T>, maxRetries = 1): Promise<T> {
 const permanentlyUnavailableModels = new Set<string>();
 const chatModelCooldownUntil = new Map<string, number>();
 const dailyCappedChatModelsUntil = new Map<string, number>();
-let lastChatError: { model: string; message: string; at: number } | null = null;
-let lastTtsError: { model: string; message: string; at: number } | null = null;
-const modelLastErrors = new Map<string, { message: string; at: number }>();
+const lastChatErrorByKey = new Map<string, { model: string; message: string; at: number }>();
+const lastTtsErrorByKey = new Map<string, { model: string; message: string; at: number }>();
+const modelLastErrorsByKey = new Map<string, { message: string; at: number }>();
 
-function getOrderedChatCandidates(preferLiteFast: boolean) {
+function getOrderedChatCandidates(preferLiteFast: boolean, keyHash = "anon") {
   const ordered = preferLiteFast
     ? ([
         { model: "gemini-3.1-flash-lite", thinkingLevel: ThinkingLevel.MINIMAL },
@@ -1627,8 +1653,8 @@ function getOrderedChatCandidates(preferLiteFast: boolean) {
   const ready = ordered.filter(
     (c) =>
       !permanentlyUnavailableModels.has(c.model) &&
-      (dailyCappedChatModelsUntil.get(c.model) ?? 0) <= now &&
-      (chatModelCooldownUntil.get(c.model) ?? 0) <= now
+      (dailyCappedChatModelsUntil.get(scopedKey(keyHash, c.model)) ?? 0) <= now &&
+      (chatModelCooldownUntil.get(scopedKey(keyHash, c.model)) ?? 0) <= now
   );
   if (ready.length > 0) return ready;
 
@@ -1636,7 +1662,7 @@ function getOrderedChatCandidates(preferLiteFast: boolean) {
   const nonDailyCapped = ordered.filter(
     (c) =>
       !permanentlyUnavailableModels.has(c.model) &&
-      (dailyCappedChatModelsUntil.get(c.model) ?? 0) <= now
+      (dailyCappedChatModelsUntil.get(scopedKey(keyHash, c.model)) ?? 0) <= now
   );
   if (nonDailyCapped.length > 0) return nonDailyCapped;
 
@@ -1644,49 +1670,62 @@ function getOrderedChatCandidates(preferLiteFast: boolean) {
   return nonPermanent.length > 0 ? nonPermanent : ordered;
 }
 
-function recordChatModelFailure(model: string, msg: string, err?: unknown): boolean {
-  lastChatError = { model, message: msg.slice(0, 1200), at: Date.now() };
-  modelLastErrors.set(model, { message: msg.slice(0, 1200), at: Date.now() });
-  if (msg.includes("404") || msg.includes("NOT_FOUND")) {
+function recordChatModelFailure(
+  model: string,
+  msg: string,
+  err?: unknown,
+  keyHash = "anon"
+): boolean {
+  const safeMsg = sanitizeErrorForLog(msg);
+  if (isInvalidKeyError(safeMsg)) {
+    return false;
+  }
+  const sKey = scopedKey(keyHash, model);
+  setBoundedMap(lastChatErrorByKey, keyHash, { model, message: safeMsg.slice(0, 600), at: Date.now() });
+  setBoundedMap(modelLastErrorsByKey, sKey, { message: safeMsg.slice(0, 600), at: Date.now() });
+  if (safeMsg.includes("404") || safeMsg.includes("NOT_FOUND")) {
     permanentlyUnavailableModels.add(model);
     return true;
   }
-  if (msg.includes("400") || msg.includes("INVALID_ARGUMENT")) {
-    chatModelCooldownUntil.set(model, Date.now() + 30_000);
+  if (safeMsg.includes("400") || safeMsg.includes("INVALID_ARGUMENT")) {
+    setBoundedMap(chatModelCooldownUntil, sKey, Date.now() + 30_000);
     return true;
   }
   const errName = err instanceof Error ? err.name : "";
   const isTimeoutOrAbort =
     errName === "AbortError" ||
-    /abort|timeout/i.test(msg);
+    /abort|timeout/i.test(safeMsg);
   if (isTimeoutOrAbort) {
-    // Keep primary lite model ready within 3s so transient timeouts do not strand requests on a daily-capped fallback
-    chatModelCooldownUntil.set(model, Date.now() + (model === "gemini-3.1-flash-lite" ? 3_000 : 12_000));
+    setBoundedMap(
+      chatModelCooldownUntil,
+      sKey,
+      Date.now() + (model === "gemini-3.1-flash-lite" ? 3_000 : 12_000)
+    );
     return true;
   }
   const isQuotaOrUnavailable =
-    msg.includes("429") ||
-    msg.includes("RESOURCE_EXHAUSTED") ||
-    msg.includes("503") ||
-    msg.includes("UNAVAILABLE");
+    safeMsg.includes("429") ||
+    safeMsg.includes("RESOURCE_EXHAUSTED") ||
+    safeMsg.includes("503") ||
+    safeMsg.includes("UNAVAILABLE");
   if (isQuotaOrUnavailable) {
     const isTransientUnavailable =
-      (msg.includes("503") || msg.includes("UNAVAILABLE")) &&
-      !msg.includes("429") &&
-      !msg.includes("RESOURCE_EXHAUSTED");
+      (safeMsg.includes("503") || safeMsg.includes("UNAVAILABLE")) &&
+      !safeMsg.includes("429") &&
+      !safeMsg.includes("RESOURCE_EXHAUSTED");
     if (isTransientUnavailable) {
-      chatModelCooldownUntil.set(model, Date.now() + 2_000);
+      setBoundedMap(chatModelCooldownUntil, sKey, Date.now() + 2_000);
       return true;
     }
-    const isDailyCap = /RequestsPerDay|PerDay|retry in\s+\d+h/i.test(msg);
+    const isDailyCap = /RequestsPerDay|PerDay|retry in\s+\d+h/i.test(safeMsg);
     if (isDailyCap) {
-      const capMs = Math.max(parseRetryDelayMs(err ?? msg, 15 * 60_000, 60_000), 15 * 60_000);
-      dailyCappedChatModelsUntil.set(model, Date.now() + capMs);
-      chatModelCooldownUntil.set(model, Date.now() + capMs);
+      const capMs = Math.max(parseRetryDelayMs(err ?? safeMsg, 15 * 60_000, 60_000), 15 * 60_000);
+      setBoundedMap(dailyCappedChatModelsUntil, sKey, Date.now() + capMs);
+      setBoundedMap(chatModelCooldownUntil, sKey, Date.now() + capMs);
       return true;
     }
-    const delayMs = Math.min(parseRetryDelayMs(err ?? msg, 12_000, 6_000), 45_000);
-    chatModelCooldownUntil.set(model, Date.now() + delayMs);
+    const delayMs = Math.min(parseRetryDelayMs(err ?? safeMsg, 12_000, 6_000), 45_000);
+    setBoundedMap(chatModelCooldownUntil, sKey, Date.now() + delayMs);
     return true;
   }
   return false;
@@ -1701,7 +1740,8 @@ async function generateChatResponse(
   }
 ) {
   let lastErr: unknown = null;
-  const modelsToTry = getOrderedChatCandidates(Boolean(params.preferLiteFast));
+  const keyHash = getClientKeyHash(ai);
+  const modelsToTry = getOrderedChatCandidates(Boolean(params.preferLiteFast), keyHash);
 
   for (const { model, thinkingLevel } of modelsToTry) {
     const timeoutMs = model === "gemini-3.1-flash-lite" ? 22000 : 20000;
@@ -1723,15 +1763,16 @@ async function generateChatResponse(
           })
           .finally(() => clearTimeout(timer));
       }, 1);
-      chatModelCooldownUntil.delete(model);
-      dailyCappedChatModelsUntil.delete(model);
-      modelLastErrors.delete(model);
-      lastChatError = null;
+      const sKey = scopedKey(keyHash, model);
+      chatModelCooldownUntil.delete(sKey);
+      dailyCappedChatModelsUntil.delete(sKey);
+      modelLastErrorsByKey.delete(sKey);
+      lastChatErrorByKey.delete(keyHash);
       return result;
     } catch (err) {
       lastErr = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!recordChatModelFailure(model, msg, err)) {
+      const msg = sanitizeErrorForLog(err instanceof Error ? err.message : String(err));
+      if (!recordChatModelFailure(model, msg, err, keyHash)) {
         throw err;
       }
       console.warn(`Chat model ${model} unavailable, trying fallback:`, msg);
@@ -1753,7 +1794,8 @@ async function generateChatResponseStream(
   }
 ) {
   let lastErr: unknown = null;
-  const modelsToTry = getOrderedChatCandidates(Boolean(params.preferLiteFast));
+  const keyHash = getClientKeyHash(ai);
+  const modelsToTry = getOrderedChatCandidates(Boolean(params.preferLiteFast), keyHash);
 
   for (const { model, thinkingLevel } of modelsToTry) {
     try {
@@ -1840,15 +1882,16 @@ async function generateChatResponseStream(
           clearTimeout(totalTimer);
         }
       }, 1);
-      chatModelCooldownUntil.delete(model);
-      dailyCappedChatModelsUntil.delete(model);
-      modelLastErrors.delete(model);
-      lastChatError = null;
+      const sKey = scopedKey(keyHash, model);
+      chatModelCooldownUntil.delete(sKey);
+      dailyCappedChatModelsUntil.delete(sKey);
+      modelLastErrorsByKey.delete(sKey);
+      lastChatErrorByKey.delete(keyHash);
       return result;
     } catch (err) {
       lastErr = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!recordChatModelFailure(model, msg, err)) {
+      const msg = sanitizeErrorForLog(err instanceof Error ? err.message : String(err));
+      if (!recordChatModelFailure(model, msg, err, keyHash)) {
         throw err;
       }
       console.warn(`Streaming chat model ${model} unavailable, trying fallback:`, msg);
@@ -1858,6 +1901,18 @@ async function generateChatResponseStream(
   throw lastErr;
 }
 
+function isInvalidKeyError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  return (
+    raw.includes("GEMINI_API_KEY is missing") ||
+    raw.includes("API_KEY_INVALID") ||
+    /api key not valid|invalid api key|unauthenticated/i.test(raw) ||
+    raw.includes("PERMISSION_DENIED") ||
+    raw.includes("401") ||
+    raw.includes("403")
+  );
+}
+
 function isQuotaError(err: unknown): boolean {
   const raw = err instanceof Error ? err.message : String(err);
   return (
@@ -1865,6 +1920,23 @@ function isQuotaError(err: unknown): boolean {
     raw.includes("429") ||
     raw.includes("quota")
   );
+}
+
+function isDailyQuotaError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  return /RequestsPerDay|PerDay|retry in\s+\d+h|daily quota|limit for today/i.test(raw);
+}
+
+function getTtsWarningForError(err: unknown): string | null {
+  if (isInvalidKeyError(err)) {
+    return "This key is not working, please check it.";
+  }
+  if (isQuotaError(err)) {
+    return isDailyQuotaError(err)
+      ? "Your free limit for today is over, try again tomorrow."
+      : null;
+  }
+  return formatApiError(err).message;
 }
 
 function parseRetryDelayMs(err: unknown, fallbackMs = 60_000, minMs = 5_000): number {
@@ -1890,33 +1962,26 @@ function parseRetryDelayMs(err: unknown, fallbackMs = 60_000, minMs = 5_000): nu
 }
 
 function formatApiError(err: unknown): { status: number; message: string } {
-  const raw = err instanceof Error ? err.message : String(err);
+  const raw = sanitizeErrorForLog(err instanceof Error ? err.message : String(err));
   if (raw.includes("GEMINI_API_KEY is missing")) {
-    return { status: 400, message: raw };
+    return { status: 401, message: "Please enter your Gemini API key to use P.I." };
   }
-  if (raw.includes("API_KEY_INVALID")) {
+  if (isInvalidKeyError(raw)) {
     return {
-      status: 400,
-      message: "Invalid Gemini API key. Please check your key in Settings > Secrets.",
+      status: 401,
+      message: "This key is not working, please check it.",
     };
   }
-  if (raw.includes("PERMISSION_DENIED") || raw.includes("403")) {
-    return {
-      status: 403,
-      message: "Gemini API permission denied. Please verify your API key in Settings > Secrets.",
-    };
-  }
-  if (raw.includes("RESOURCE_EXHAUSTED") || raw.includes("429")) {
-    if (/flash-lite-tts|flash-tts|\btts\b/i.test(raw)) {
+  if (isQuotaError(raw)) {
+    if (isDailyQuotaError(raw) || /flash-lite-tts|flash-tts|\btts\b/i.test(raw)) {
       return {
         status: 429,
-        message:
-          "Gemini TTS Free Tier daily quota reached. Text replies still work — voice will resume after quota resets or with ELEVENLABS_API_KEY.",
+        message: "Your free limit for today is over, try again tomorrow.",
       };
     }
     return {
       status: 429,
-      message: "Gemini API rate limit reached. Wait a few seconds and try again.",
+      message: "Too many requests right now. Please wait a few seconds and try again.",
     };
   }
   const errName = err instanceof Error ? err.name : "";
@@ -2179,24 +2244,24 @@ function getTtsQuotaCooldownMs(err: unknown): number {
   return Math.min(parseRetryDelayMs(err, 30_000, 15_000), 90_000);
 }
 
-function areAllGeminiTtsOnCooldown(): boolean {
+function areAllGeminiTtsOnCooldown(keyHash = "anon"): boolean {
   const now = Date.now();
   return (
-    (ttsModelCooldownUntil.get("gemini-3.8-flash-lite-tts") ?? 0) > now &&
-    (ttsModelCooldownUntil.get("gemini-3.8-flash-tts") ?? 0) > now
+    (ttsModelCooldownUntil.get(scopedKey(keyHash, "gemini-3.8-flash-lite-tts")) ?? 0) > now &&
+    (ttsModelCooldownUntil.get(scopedKey(keyHash, "gemini-3.8-flash-tts")) ?? 0) > now
   );
 }
 
-function getNextGeminiTtsRetryAt(): number | null {
+function getNextGeminiTtsRetryAt(keyHash = "anon"): number | null {
   const now = Date.now();
-  const c1 = ttsModelCooldownUntil.get("gemini-3.8-flash-lite-tts") ?? 0;
-  const c2 = ttsModelCooldownUntil.get("gemini-3.8-flash-tts") ?? 0;
+  const c1 = ttsModelCooldownUntil.get(scopedKey(keyHash, "gemini-3.8-flash-lite-tts")) ?? 0;
+  const c2 = ttsModelCooldownUntil.get(scopedKey(keyHash, "gemini-3.8-flash-tts")) ?? 0;
   if (c1 <= now || c2 <= now) return null;
   return Math.min(c1, c2);
 }
 
 async function synthesizeMaleVoice(
-  _ai: GoogleGenAI,
+  ttsAi: GoogleGenAI,
   text: string,
   voiceName: "Fenrir" | "Puck" | "Charon",
   language: "hi" | "en" | "or" = "hi",
@@ -2222,7 +2287,7 @@ async function synthesizeMaleVoice(
     return result;
   }
 
-  const ttsAi = getTtsAiClient();
+  const keyHash = getClientKeyHash(ttsAi);
   const style = getEmotionSpeechStyle(emotion, language);
 
   // Prioritize high-throughput voice-assistant TTS model first to avoid Free Tier 10/day cap on flash-tts
@@ -2231,7 +2296,8 @@ async function synthesizeMaleVoice(
   const now = Date.now();
 
   for (const model of modelsToTry) {
-    const cooldownUntil = ttsModelCooldownUntil.get(model) ?? 0;
+    const sKey = scopedKey(keyHash, model);
+    const cooldownUntil = ttsModelCooldownUntil.get(sKey) ?? 0;
     if (now < cooldownUntil) {
       if (!lastErr) {
         lastErr = new Error(
@@ -2279,9 +2345,9 @@ async function synthesizeMaleVoice(
       const base64Audio =
         response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
       if (base64Audio) {
-        ttsModelCooldownUntil.delete(model);
-        modelLastErrors.delete(model);
-        lastTtsError = null;
+        ttsModelCooldownUntil.delete(sKey);
+        modelLastErrorsByKey.delete(sKey);
+        lastTtsErrorByKey.delete(keyHash);
         const result: SynthesizedAudio = {
           audioBase64: base64Audio,
           mimeType: "audio/wav",
@@ -2293,11 +2359,14 @@ async function synthesizeMaleVoice(
       }
     } catch (err) {
       lastErr = err;
-      const errMsg = err instanceof Error ? err.message : String(err);
-      lastTtsError = { model, message: errMsg.slice(0, 1200), at: Date.now() };
-      modelLastErrors.set(model, { message: errMsg.slice(0, 1200), at: Date.now() });
+      const errMsg = sanitizeErrorForLog(err instanceof Error ? err.message : String(err));
+      if (isInvalidKeyError(errMsg)) {
+        throw err;
+      }
+      setBoundedMap(lastTtsErrorByKey, keyHash, { model, message: errMsg.slice(0, 600), at: Date.now() });
+      setBoundedMap(modelLastErrorsByKey, sKey, { message: errMsg.slice(0, 600), at: Date.now() });
       if (isQuotaError(err)) {
-        ttsModelCooldownUntil.set(model, Date.now() + getTtsQuotaCooldownMs(err));
+        setBoundedMap(ttsModelCooldownUntil, sKey, Date.now() + getTtsQuotaCooldownMs(err));
       }
     }
   }
@@ -2319,7 +2388,7 @@ async function synthesizeMaleVoice(
     } else {
       console.warn(
         "TTS providers unavailable:",
-        lastErr instanceof Error ? lastErr.message : String(lastErr)
+        sanitizeErrorForLog(lastErr instanceof Error ? lastErr.message : String(lastErr))
       );
     }
     throw lastErr;
@@ -2347,7 +2416,7 @@ function wrapPcm24kMonoAsWavBase64(pcm: Buffer): string {
 }
 
 async function synthesizeMaleVoiceStream(
-  ai: GoogleGenAI,
+  ttsAi: GoogleGenAI,
   text: string,
   voiceName: "Fenrir" | "Puck" | "Charon",
   language: "hi" | "en" | "or",
@@ -2371,14 +2440,15 @@ async function synthesizeMaleVoiceStream(
     return result;
   }
 
-  const ttsAi = getTtsAiClient();
+  const keyHash = getClientKeyHash(ttsAi);
   const style = getEmotionSpeechStyle(emotion, language);
   const modelsToTry = ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"] as const;
   let lastErr: unknown = null;
   const now = Date.now();
 
   for (const streamModel of modelsToTry) {
-    const cooldownUntil = ttsModelCooldownUntil.get(streamModel) ?? 0;
+    const sKey = scopedKey(keyHash, streamModel);
+    const cooldownUntil = ttsModelCooldownUntil.get(sKey) ?? 0;
     if (now < cooldownUntil) {
       if (!lastErr) {
         lastErr = new Error(
@@ -2445,9 +2515,9 @@ async function synthesizeMaleVoiceStream(
       }
 
       if (pcmBuffers.length > 0) {
-        ttsModelCooldownUntil.delete(streamModel);
-        modelLastErrors.delete(streamModel);
-        lastTtsError = null;
+        ttsModelCooldownUntil.delete(sKey);
+        modelLastErrorsByKey.delete(sKey);
+        lastTtsErrorByKey.delete(keyHash);
         const wavBase64 = wrapPcm24kMonoAsWavBase64(Buffer.concat(pcmBuffers));
         setCachedTtsAudio(cacheKey, {
           audioBase64: wavBase64,
@@ -2459,11 +2529,14 @@ async function synthesizeMaleVoiceStream(
       }
     } catch (err) {
       lastErr = err;
-      const errMsg = err instanceof Error ? err.message : String(err);
-      lastTtsError = { model: streamModel, message: errMsg.slice(0, 1200), at: Date.now() };
-      modelLastErrors.set(streamModel, { message: errMsg.slice(0, 1200), at: Date.now() });
+      const errMsg = sanitizeErrorForLog(err instanceof Error ? err.message : String(err));
+      if (isInvalidKeyError(errMsg)) {
+        throw err;
+      }
+      setBoundedMap(lastTtsErrorByKey, keyHash, { model: streamModel, message: errMsg.slice(0, 600), at: Date.now() });
+      setBoundedMap(modelLastErrorsByKey, sKey, { message: errMsg.slice(0, 600), at: Date.now() });
       if (isQuotaError(err)) {
-        ttsModelCooldownUntil.set(streamModel, Date.now() + getTtsQuotaCooldownMs(err));
+        setBoundedMap(ttsModelCooldownUntil, sKey, Date.now() + getTtsQuotaCooldownMs(err));
       } else {
         console.warn(
           `TTS stream (${streamModel}) failed:`,
@@ -2488,10 +2561,10 @@ async function synthesizeMaleVoiceStream(
   }
 
   // If streaming TTS failed or timed out before producing audio (and Gemini TTS is not cooled down), try unary WAV synthesis once
-  if (!areAllGeminiTtsOnCooldown()) {
+  if (!areAllGeminiTtsOnCooldown(keyHash)) {
     try {
       const unaryFallback = await synthesizeMaleVoice(
-        ai,
+        ttsAi,
         cleanText,
         voiceName,
         language,
@@ -3285,9 +3358,11 @@ async function startServer() {
   app.use(express.json({ limit: "12mb" }));
 
   // Get full persisted state
-  app.get("/api/pee/state", (_req, res) => {
+  app.get("/api/pee/state", (req, res) => {
     const store = readStore();
-    const geminiTtsReady = !areAllGeminiTtsOnCooldown();
+    const reqApiKey = extractRequestGeminiKey(req);
+    const keyHash = reqApiKey ? getKeyFingerprint(reqApiKey) : "";
+    const geminiTtsReady = keyHash ? !areAllGeminiTtsOnCooldown(keyHash) : true;
     const ttsMode: "gemini" | "elevenlabs" | "device_tts" =
       store.settings.ttsProvider === "elevenlabs" && Boolean(process.env.ELEVENLABS_API_KEY)
         ? "elevenlabs"
@@ -3301,7 +3376,7 @@ async function startServer() {
         ttsMode,
         voiceName: store.settings.voiceName,
         geminiTtsReady,
-        nextRetryAt: getNextGeminiTtsRetryAt(),
+        nextRetryAt: keyHash ? getNextGeminiTtsRetryAt(keyHash) : null,
       },
     });
   });
@@ -3309,14 +3384,27 @@ async function startServer() {
   // Check Gemini TTS vs Phone TTS fallback status & optionally probe recovery back to Fenrir
   app.get("/api/pee/tts-status", async (req, res) => {
     const store = readStore();
+    const reqApiKey = extractRequestGeminiKey(req);
+    if (!reqApiKey) {
+      return res.json({
+        ttsMode: store.settings.ttsProvider === "elevenlabs" && Boolean(process.env.ELEVENLABS_API_KEY)
+          ? "elevenlabs"
+          : "device_tts",
+        voiceName: store.settings.voiceName,
+        geminiTtsReady: false,
+        nextRetryAt: null,
+      });
+    }
+    const keyHash = getKeyFingerprint(reqApiKey);
     const wantProbe = req.query.probe === "1";
-    let geminiTtsReady = !areAllGeminiTtsOnCooldown();
+    let geminiTtsReady = !areAllGeminiTtsOnCooldown(keyHash);
+    let keyError: string | null = null;
 
     if (wantProbe && geminiTtsReady && store.settings.ttsProvider !== "elevenlabs") {
       try {
-        const ai = getAiClient();
+        const ttsAi = getTtsAiClient(reqApiKey);
         const probeRes = await synthesizeMaleVoice(
-          ai,
+          ttsAi,
           "बोल",
           store.settings.voiceName,
           store.settings.language === "or" ? "hi" : store.settings.language,
@@ -3325,8 +3413,13 @@ async function startServer() {
           { skipCache: true }
         );
         geminiTtsReady = Boolean(probeRes?.audioBase64 && probeRes.provider === "gemini");
-      } catch {
-        geminiTtsReady = !areAllGeminiTtsOnCooldown();
+      } catch (err) {
+        if (isInvalidKeyError(err)) {
+          keyError = "This key is not working, please check it.";
+          geminiTtsReady = false;
+        } else {
+          geminiTtsReady = !areAllGeminiTtsOnCooldown(keyHash);
+        }
       }
     }
 
@@ -3341,10 +3434,10 @@ async function startServer() {
       ttsMode,
       voiceName: store.settings.voiceName,
       geminiTtsReady,
-      nextRetryAt: getNextGeminiTtsRetryAt(),
-      lastTtsError,
-      lastChatError,
-      modelErrors: Object.fromEntries(modelLastErrors.entries()),
+      nextRetryAt: getNextGeminiTtsRetryAt(keyHash),
+      error: keyError,
+      lastTtsError: lastTtsErrorByKey.get(keyHash) ?? null,
+      lastChatError: lastChatErrorByKey.get(keyHash) ?? null,
     });
   });
 
@@ -3432,7 +3525,9 @@ async function startServer() {
         store.settings.timezone = tz;
       }
 
-      const ai = getAiClient();
+      const reqApiKey = extractRequestGeminiKey(req);
+      const ai = getAiClient(reqApiKey);
+      const ttsAi = getTtsAiClient(reqApiKey);
       const isOdia = store.settings.language === "or";
       const isHindi = store.settings.language === "hi";
       const recentMessages = pruneToLastTwoDays(store.messages);
@@ -3463,7 +3558,10 @@ async function startServer() {
           if (response.text?.trim()) {
             rawGreeting = response.text.trim();
           }
-        } catch {
+        } catch (chatErr) {
+          if (isInvalidKeyError(chatErr)) {
+            throw chatErr;
+          }
           // Use already-crafted localized wake greeting when chat model has transient spike
         }
       }
@@ -3510,7 +3608,7 @@ async function startServer() {
         let ttsMode: "gemini" | "elevenlabs" | "device_tts" = "gemini";
         try {
           fallbackAudio = await synthesizeMaleVoiceStream(
-            ai,
+            ttsAi,
             greetingText,
             store.settings.voiceName,
             store.settings.language,
@@ -3532,13 +3630,8 @@ async function startServer() {
             ttsMode = "device_tts";
           }
         } catch (ttsErr) {
-          if (isQuotaError(ttsErr)) {
-            ttsMode = "device_tts";
-            ttsWarning = null;
-          } else {
-            ttsMode = "device_tts";
-            ttsWarning = formatApiError(ttsErr).message;
-          }
+          ttsMode = "device_tts";
+          ttsWarning = getTtsWarningForError(ttsErr);
         }
 
         if (streamedChunks > 0) {
@@ -3574,7 +3667,7 @@ async function startServer() {
       let ttsWarning: string | null = null;
       try {
         const tts = await synthesizeMaleVoice(
-          ai,
+          ttsAi,
           greetingText,
           store.settings.voiceName,
           store.settings.language,
@@ -3590,13 +3683,8 @@ async function startServer() {
           ttsMode = "device_tts";
         }
       } catch (ttsErr) {
-        if (isQuotaError(ttsErr)) {
-          ttsMode = "device_tts";
-          ttsWarning = null;
-        } else {
-          ttsMode = "device_tts";
-          ttsWarning = formatApiError(ttsErr).message;
-        }
+        ttsMode = "device_tts";
+        ttsWarning = getTtsWarningForError(ttsErr);
       }
 
       res.json({
@@ -3701,7 +3789,10 @@ async function startServer() {
         store.settings.timezone = tz;
       }
 
-      const ai = getAiClient();
+      const reqApiKey = extractRequestGeminiKey(req);
+      const keyHash = reqApiKey ? getKeyFingerprint(reqApiKey) : "anon";
+      const ai = getAiClient(reqApiKey);
+      const ttsAi = getTtsAiClient(reqApiKey);
       const recentMessages = pruneToLastTwoDays(store.messages);
 
       // Evaluate sentiment & tool intent strictly from Goutam's direct message text (never from external documents/webpages)
@@ -4257,7 +4348,7 @@ async function startServer() {
         let ttsMode: "gemini" | "elevenlabs" | "device_tts" = "gemini";
         try {
           fallbackAudio = await synthesizeMaleVoiceStream(
-            ai,
+            ttsAi,
             cleanReplyText,
             store.settings.voiceName,
             store.settings.language,
@@ -4279,13 +4370,8 @@ async function startServer() {
             ttsMode = "device_tts";
           }
         } catch (ttsErr) {
-          if (isQuotaError(ttsErr)) {
-            ttsMode = "device_tts";
-            ttsWarning = null;
-          } else {
-            ttsMode = "device_tts";
-            ttsWarning = formatApiError(ttsErr).message;
-          }
+          ttsMode = "device_tts";
+          ttsWarning = getTtsWarningForError(ttsErr);
         }
 
         if (streamedChunks > 0) {
@@ -4304,7 +4390,7 @@ async function startServer() {
               audioBase64: fallbackAudio?.audioBase64 ?? null,
               audioMimeType: fallbackAudio?.mimeType ?? "audio/wav",
               ttsMode,
-              nextRetryAt: getNextGeminiTtsRetryAt(),
+              nextRetryAt: getNextGeminiTtsRetryAt(keyHash),
               emotion,
               ttsWarning,
             }) + "\n"
@@ -4320,7 +4406,7 @@ async function startServer() {
       let ttsMode: "gemini" | "elevenlabs" | "device_tts" = "gemini";
       try {
         const tts = await synthesizeMaleVoice(
-          ai,
+          ttsAi,
           cleanReplyText,
           store.settings.voiceName,
           store.settings.language,
@@ -4331,13 +4417,8 @@ async function startServer() {
         audioMimeType = tts?.mimeType ?? "audio/wav";
         ttsMode = tts?.provider ?? (audioBase64 ? "gemini" : "device_tts");
       } catch (ttsErr) {
-        if (isQuotaError(ttsErr)) {
-          ttsMode = "device_tts";
-          ttsWarning = null;
-        } else {
-          ttsMode = "device_tts";
-          ttsWarning = formatApiError(ttsErr).message;
-        }
+        ttsMode = "device_tts";
+        ttsWarning = getTtsWarningForError(ttsErr);
         audioBase64 = null;
       }
 
@@ -4347,7 +4428,7 @@ async function startServer() {
         audioBase64,
         audioMimeType,
         ttsMode,
-        nextRetryAt: getNextGeminiTtsRetryAt(),
+        nextRetryAt: getNextGeminiTtsRetryAt(keyHash),
         emotion,
         sentiment: userSentiment,
         ttsWarning,
@@ -4396,10 +4477,11 @@ async function startServer() {
           ? store.settings.voiceEmotion
           : "warm";
 
-      const ai = getAiClient();
+      const reqApiKey = extractRequestGeminiKey(req);
+      const ttsAi = getTtsAiClient(reqApiKey);
       try {
         const tts = await synthesizeMaleVoice(
-          ai,
+          ttsAi,
           text,
           voiceName,
           store.settings.language,
@@ -4424,11 +4506,17 @@ async function startServer() {
           voiceName,
         });
       } catch (ttsErr) {
+        if (isInvalidKeyError(ttsErr)) {
+          throw ttsErr;
+        }
         if (isQuotaError(ttsErr)) {
           return res.json({
             audioBase64: null,
             mimeType: "audio/wav",
             ttsMode: "device_tts",
+            ttsWarning: isDailyQuotaError(ttsErr)
+              ? "Your free limit for today is over, try again tomorrow."
+              : null,
             emotion,
             voiceName,
           });
@@ -4472,8 +4560,9 @@ async function startServer() {
         ? `[TONE:warm] Hey Goutam, ${sender} just messaged you on ${appName}: ${preview}`
         : `[TONE:warm] Hey Goutam, you just got a message from ${sender} on ${appName}.`;
 
+      const reqApiKey = extractRequestGeminiKey(req);
       try {
-        const ai = getAiClient();
+        const ai = getAiClient(reqApiKey);
         const safePreviewBlock = preview
           ? wrapUntrustedExternalData("notification_preview", `${sender} (${appName})`, preview, 1200)
           : "";
@@ -4492,7 +4581,10 @@ async function startServer() {
         if (response.text?.trim()) {
           rawAnnouncement = response.text.trim();
         }
-      } catch {
+      } catch (chatErr) {
+        if (isInvalidKeyError(chatErr)) {
+          throw chatErr;
+        }
         // Fallback template already clearly states sender and app
       }
 
@@ -4570,9 +4662,9 @@ async function startServer() {
       let ttsMode: "gemini" | "elevenlabs" | "device_tts" = "gemini";
       let ttsWarning: string | null = null;
       try {
-        const ai = getAiClient();
+        const ttsAi = getTtsAiClient(reqApiKey);
         const tts = await synthesizeMaleVoice(
-          ai,
+          ttsAi,
           finalAnnouncement,
           store.settings.voiceName,
           store.settings.language,
@@ -4584,7 +4676,7 @@ async function startServer() {
         ttsMode = tts?.provider ?? (audioBase64 ? "gemini" : "device_tts");
       } catch (ttsErr) {
         ttsMode = "device_tts";
-        ttsWarning = isQuotaError(ttsErr) ? null : formatApiError(ttsErr).message;
+        ttsWarning = getTtsWarningForError(ttsErr);
       }
 
       if (!fromBrowser) {
@@ -4642,8 +4734,9 @@ async function startServer() {
         ? `[TONE:serious] गौतम, ध्यान दो! तुम्हारे फोन की बैटरी सिर्फ ${level} प्रतिशत बची है${isCharging ? "" : ", चार्जर लगा लो"}। मैंने बैटरी बचाने के लिए लो-पावर मोड में बैकग्राउंड पोलिंग धीमी कर दी है।`
         : `[TONE:serious] Heads up Goutam! Your battery just dropped to ${level}%${isCharging ? "" : "—plug in your charger soon"}. I slowed down background polling in Low-Power Mode to save juice.`;
 
+      const reqApiKey = extractRequestGeminiKey(req);
       try {
-        const ai = getAiClient();
+        const ai = getAiClient(reqApiKey);
         const prompt = isOdia
           ? `ଗୌତମଙ୍କ ଫୋନ୍ ବ୍ୟାଟେରୀ ${level}% (15% ରୁ କମ୍) ହୋଇଯାଇଛି${isCharging ? " (ଚାର୍ଜିଂରେ ଅଛି)" : ""}। ତାଙ୍କୁ ୧-୨ ଛୋଟ ବାକ୍ୟରେ ସ୍ନେହ ଓ ଟିକେ ଚିନ୍ତା ସହ କୁହ ଯେ ବ୍ୟାଟେରୀ 15% ରୁ କମ୍ ଅଛି ଏବଂ ତୁମେ Low-Power Mode ଅନ୍ କରିଛ।`
           : isHindi
@@ -4660,7 +4753,10 @@ async function startServer() {
         if (response.text?.trim()) {
           rawAlert = response.text.trim();
         }
-      } catch {
+      } catch (chatErr) {
+        if (isInvalidKeyError(chatErr)) {
+          throw chatErr;
+        }
         // Fallback localized alert already crafted above
       }
 
@@ -4690,9 +4786,9 @@ async function startServer() {
       let ttsMode: "gemini" | "elevenlabs" | "device_tts" = "gemini";
       let ttsWarning: string | null = null;
       try {
-        const ai = getAiClient();
+        const ttsAi = getTtsAiClient(reqApiKey);
         const tts = await synthesizeMaleVoice(
-          ai,
+          ttsAi,
           cleanAlert,
           store.settings.voiceName,
           store.settings.language,
@@ -4704,7 +4800,7 @@ async function startServer() {
         ttsMode = tts?.provider ?? (audioBase64 ? "gemini" : "device_tts");
       } catch (ttsErr) {
         ttsMode = "device_tts";
-        ttsWarning = isQuotaError(ttsErr) ? null : formatApiError(ttsErr).message;
+        ttsWarning = getTtsWarningForError(ttsErr);
       }
 
       res.json({
@@ -4799,7 +4895,9 @@ async function startServer() {
         store.actionLogs = store.actionLogs.slice(0, 30);
       }
 
-      const ai = getAiClient();
+      const reqApiKey = extractRequestGeminiKey(req);
+      const ai = getAiClient(reqApiKey);
+      const ttsAi = getTtsAiClient(reqApiKey);
       const peeMsgId = `msg-${crypto.randomUUID()}`;
       if (wantStream) {
         res.socket?.setNoDelay(true);
@@ -4898,7 +4996,7 @@ async function startServer() {
         let ttsMode: "gemini" | "elevenlabs" | "device_tts" = "gemini";
         try {
           fallbackAudio = await synthesizeMaleVoiceStream(
-            ai,
+            ttsAi,
             cleanReplyText,
             store.settings.voiceName,
             store.settings.language,
@@ -4920,13 +5018,8 @@ async function startServer() {
             ttsMode = "device_tts";
           }
         } catch (ttsErr) {
-          if (isQuotaError(ttsErr)) {
-            ttsMode = "device_tts";
-            ttsWarning = null;
-          } else {
-            ttsMode = "device_tts";
-            ttsWarning = formatApiError(ttsErr).message;
-          }
+          ttsMode = "device_tts";
+          ttsWarning = getTtsWarningForError(ttsErr);
         }
 
         if (streamedChunks > 0) {
@@ -4960,7 +5053,7 @@ async function startServer() {
       let ttsWarning: string | null = null;
       try {
         const tts = await synthesizeMaleVoice(
-          ai,
+          ttsAi,
           cleanReplyText,
           store.settings.voiceName,
           store.settings.language,
@@ -4972,7 +5065,7 @@ async function startServer() {
         ttsMode = tts?.provider ?? (audioBase64 ? "gemini" : "device_tts");
       } catch (ttsErr) {
         ttsMode = "device_tts";
-        ttsWarning = isQuotaError(ttsErr) ? null : formatApiError(ttsErr).message;
+        ttsWarning = getTtsWarningForError(ttsErr);
       }
 
       res.json({
@@ -5000,13 +5093,25 @@ async function startServer() {
     /\b(mute|shush+|shh+|hush+|quiet|be quiet|shut up|silence|stop talking|stop speaking|pause)\b|म्यूट|चुप(?:\s+हो(?:\s+जाओ?)?)?|शांत(?:\s+हो)?|बोलना\s+बंद|ମ୍ୟୁଟ୍|ଚୁପ୍(?:\s+ହୁଅ)?|ଶାନ୍ତ\s+ହୁଅ|କଥା\s+ବନ୍ଦ/i;
 
   // Preload instant system cues ("बोल", "ठीक है", "क्या बोल रहा था फिर से बोल") for <15ms playback
-  app.get("/api/pee/cues", async (_req, res) => {
+  app.get("/api/pee/cues", async (req, res) => {
     const store = readStore();
     const { voiceName, language, ttsProvider } = store.settings;
+    const reqApiKey = extractRequestGeminiKey(req);
+    if (!reqApiKey && !(ttsProvider === "elevenlabs" && process.env.ELEVENLABS_API_KEY)) {
+      return res.json({
+        bol: null,
+        thikHai: null,
+        repeat: null,
+        ttsMode: "device_tts",
+        voiceName,
+        nextRetryAt: null,
+      });
+    }
+    const keyHash = reqApiKey ? getKeyFingerprint(reqApiKey) : "anon";
     const allGeminiTtsOnCooldown =
       ttsProvider !== "elevenlabs" &&
       !process.env.ELEVENLABS_API_KEY &&
-      areAllGeminiTtsOnCooldown();
+      areAllGeminiTtsOnCooldown(keyHash);
     if (allGeminiTtsOnCooldown) {
       return res.json({
         bol: null,
@@ -5014,15 +5119,16 @@ async function startServer() {
         repeat: null,
         ttsMode: "device_tts",
         voiceName,
-        nextRetryAt: getNextGeminiTtsRetryAt(),
+        nextRetryAt: getNextGeminiTtsRetryAt(keyHash),
       });
     }
 
-    const ai = getAiClient();
+    const ttsAi = reqApiKey ? getTtsAiClient(reqApiKey) : getTtsAiClient("elevenlabs-unused");
+    let keyError: string | null = null;
     const synthSafe = async (phrase: string, emotion: VoiceEmotion) => {
       try {
         const audio = await synthesizeMaleVoice(
-          ai,
+          ttsAi,
           phrase,
           voiceName,
           language === "or" ? "hi" : language,
@@ -5032,7 +5138,10 @@ async function startServer() {
         return audio
           ? { audioBase64: audio.audioBase64, mimeType: audio.mimeType, provider: audio.provider }
           : null;
-      } catch {
+      } catch (err) {
+        if (isInvalidKeyError(err)) {
+          keyError = "This key is not working, please check it.";
+        }
         return null;
       }
     };
@@ -5046,6 +5155,17 @@ async function startServer() {
       ]),
       timeoutNull,
     ]);
+    if (keyError && !bol && !thikHai) {
+      return res.status(401).json({
+        bol: null,
+        thikHai: null,
+        repeat: null,
+        ttsMode: "device_tts",
+        voiceName,
+        error: keyError,
+        nextRetryAt: null,
+      });
+    }
     const resolvedProvider = bol?.provider || thikHai?.provider;
     const ttsMode: "gemini" | "elevenlabs" | "device_tts" =
       resolvedProvider === "elevenlabs"
@@ -5059,7 +5179,7 @@ async function startServer() {
       repeat: null,
       ttsMode,
       voiceName,
-      nextRetryAt: getNextGeminiTtsRetryAt(),
+      nextRetryAt: getNextGeminiTtsRetryAt(keyHash),
     });
   });
 
@@ -5093,16 +5213,20 @@ async function startServer() {
         }
       }
 
-      const ai = getAiClient();
+      const reqApiKey = extractRequestGeminiKey(req);
+      const ai = getAiClient(reqApiKey);
+      const keyHash = getClientKeyHash(ai);
       const now = Date.now();
       let rawLine: string | null = null;
       let lastErrMsg = "";
+      let keyInvalid = false;
 
       // Try zero-thinking audio transcription model first for sub-second wake-word detection
       const transcribeModel = "gemini-3.5-transcribe";
+      const transcribeCooldownKey = scopedKey(keyHash, transcribeModel);
       if (
         !permanentlyUnavailableModels.has(transcribeModel) &&
-        (chatModelCooldownUntil.get(transcribeModel) ?? 0) <= now
+        (chatModelCooldownUntil.get(transcribeCooldownKey) ?? 0) <= now
       ) {
         const tCtrl = new AbortController();
         const tTimer = setTimeout(() => {
@@ -5123,21 +5247,30 @@ async function startServer() {
           });
           rawLine = (tRes.text || "").trim();
         } catch (err) {
-          lastErrMsg = err instanceof Error ? err.message : String(err);
-          if (lastErrMsg.includes("404") || lastErrMsg.includes("NOT_FOUND")) {
+          lastErrMsg = sanitizeErrorForLog(err instanceof Error ? err.message : String(err));
+          if (isInvalidKeyError(lastErrMsg)) {
+            keyInvalid = true;
+          } else if (lastErrMsg.includes("404") || lastErrMsg.includes("NOT_FOUND")) {
             permanentlyUnavailableModels.add(transcribeModel);
           } else if (isQuotaError(err)) {
-            recordChatModelFailure(transcribeModel, lastErrMsg, err);
+            recordChatModelFailure(transcribeModel, lastErrMsg, err, keyHash);
           } else {
-            chatModelCooldownUntil.set(transcribeModel, Date.now() + 15_000);
+            setBoundedMap(chatModelCooldownUntil, transcribeCooldownKey, Date.now() + 15_000);
           }
         } finally {
           clearTimeout(tTimer);
         }
       }
 
+      if (keyInvalid) {
+        return res.status(401).json({
+          action: "IGNORE",
+          error: "This key is not working, please check it.",
+        });
+      }
+
       if (rawLine === null) {
-        const candidates = getOrderedChatCandidates(true).filter(
+        const candidates = getOrderedChatCandidates(true, keyHash).filter(
           (c) => c.model !== "gemini-4-hydrogen"
         );
         for (const candidate of candidates) {
@@ -5176,8 +5309,14 @@ async function startServer() {
               break;
             }
           } catch (err) {
-            lastErrMsg = err instanceof Error ? err.message : String(err);
-            if (!recordChatModelFailure(candidate.model, lastErrMsg, err)) {
+            lastErrMsg = sanitizeErrorForLog(err instanceof Error ? err.message : String(err));
+            if (isInvalidKeyError(lastErrMsg)) {
+              return res.status(401).json({
+                action: "IGNORE",
+                error: "This key is not working, please check it.",
+              });
+            }
+            if (!recordChatModelFailure(candidate.model, lastErrMsg, err, keyHash)) {
               break;
             }
           }
@@ -5185,6 +5324,14 @@ async function startServer() {
       }
 
       if (rawLine === null) {
+        if (isQuotaError(lastErrMsg)) {
+          return res.status(429).json({
+            action: "IGNORE",
+            error: isDailyQuotaError(lastErrMsg)
+              ? "Your free limit for today is over, try again tomorrow."
+              : "Too many requests right now. Please wait a few seconds and try again.",
+          });
+        }
         return res.json({
           action: "IGNORE",
           networkError: Boolean(lastErrMsg),
@@ -5302,7 +5449,10 @@ async function startServer() {
         store.settings.timezone = tz;
       }
 
-      const ai = getAiClient();
+      const reqApiKey = extractRequestGeminiKey(req);
+      const keyHash = reqApiKey ? getKeyFingerprint(reqApiKey) : "anon";
+      const ai = getAiClient(reqApiKey);
+      const ttsAi = getTtsAiClient(reqApiKey);
       const recentMessages = pruneToLastTwoDays(store.messages);
       const recentSlice = recentMessages.slice(lowBandwidth ? -2 : -4);
       const historyContents: Array<{
@@ -5857,7 +6007,7 @@ async function startServer() {
         let ttsMode: "gemini" | "elevenlabs" | "device_tts" = "gemini";
         try {
           fallbackAudio = await synthesizeMaleVoiceStream(
-            ai,
+            ttsAi,
             cleanReplyText,
             store.settings.voiceName,
             store.settings.language,
@@ -5874,13 +6024,8 @@ async function startServer() {
             ttsMode = "device_tts";
           }
         } catch (ttsErr) {
-          if (isQuotaError(ttsErr)) {
-            ttsMode = "device_tts";
-            ttsWarning = null;
-          } else {
-            ttsMode = "device_tts";
-            ttsWarning = formatApiError(ttsErr).message;
-          }
+          ttsMode = "device_tts";
+          ttsWarning = getTtsWarningForError(ttsErr);
         }
 
         if (streamedChunks > 0) {
@@ -5892,7 +6037,7 @@ async function startServer() {
               audioBase64: fallbackAudio?.audioBase64 ?? null,
               audioMimeType: fallbackAudio?.mimeType ?? "audio/wav",
               ttsMode,
-              nextRetryAt: getNextGeminiTtsRetryAt(),
+              nextRetryAt: getNextGeminiTtsRetryAt(keyHash),
               emotion,
               ttsWarning,
             }) + "\n"
@@ -5954,7 +6099,9 @@ async function startServer() {
         }
       }
 
-      const ai = getAiClient();
+      const reqApiKey = extractRequestGeminiKey(req);
+      const ai = getAiClient(reqApiKey);
+      const keyHash = getClientKeyHash(ai);
       const contents = {
         parts: [
           {
@@ -5970,7 +6117,7 @@ async function startServer() {
         ],
       };
 
-      const transcribeModels = getOrderedChatCandidates(true);
+      const transcribeModels = getOrderedChatCandidates(true, keyHash);
       let response: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
       let lastErr: unknown = null;
 
@@ -5984,8 +6131,8 @@ async function startServer() {
           break;
         } catch (err) {
           lastErr = err;
-          const msg = err instanceof Error ? err.message : String(err);
-          if (!recordChatModelFailure(candidate.model, msg)) {
+          const msg = sanitizeErrorForLog(err instanceof Error ? err.message : String(err));
+          if (!recordChatModelFailure(candidate.model, msg, err, keyHash)) {
             throw err;
           }
         }
