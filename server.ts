@@ -3357,6 +3357,11 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: "12mb" }));
 
+  // Lightweight health check for cold-start wake-up screen
+  app.get("/api/health", (_req, res) => {
+    res.set("Cache-Control", "no-store").status(200).json({ ok: true });
+  });
+
   // Get full persisted state
   app.get("/api/pee/state", (req, res) => {
     const store = readStore();

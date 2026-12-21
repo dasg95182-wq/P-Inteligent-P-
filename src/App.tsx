@@ -9,6 +9,7 @@ import { SettingsView } from "./components/SettingsView";
 import { AndroidSetupGuide } from "./components/AndroidSetupGuide";
 import { QrScannerModal } from "./components/QrScannerModal";
 import { ApiKeyGate } from "./components/ApiKeyGate";
+import { ServerWakeScreen, type ServerWakeState } from "./components/ServerWakeScreen";
 import { HUD_PALETTE_META, resolveHudPalettePhase } from "./utils/hudTheme";
 import {
   clearStoredGeminiApiKey,
@@ -58,6 +59,9 @@ declare global {
 }
 
 const STATE_CACHE_KEY = "pi_cached_state_v1";
+const HEALTH_RETRY_MS = 3000;
+const HEALTH_TIMEOUT_MS = 120000;
+const HEALTH_REQUEST_TIMEOUT_MS = 5000;
 
 function detectSlowNetwork(): boolean {
   if (typeof navigator === "undefined" || !navigator.connection) return false;
@@ -90,6 +94,10 @@ const NAV_ITEMS: { id: AppTab; label: string; shortLabel?: string; icon: typeof 
 ];
 
 export default function App() {
+  const [serverStatus, setServerStatus] = useState<ServerWakeState | "ready">(() =>
+    typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "waking"
+  );
+  const [healthRetryCycle, setHealthRetryCycle] = useState(0);
   const [activeTab, setActiveTab] = useState<AppTab>("assistant");
   const [isOn, setIsOn] = useState(false);
   const [status, setStatus] = useState<PeeStatus>("off");
@@ -264,7 +272,123 @@ export default function App() {
     }, durationMs);
   }, []);
 
-  // Instant local cache hydration + initial backend sync (critical for slow connections)
+  const handleRetryServerCheck = useCallback(() => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setServerStatus("offline");
+      return;
+    }
+    setServerStatus("waking");
+    setHealthRetryCycle((prev) => prev + 1);
+  }, []);
+
+  // Poll lightweight /api/health endpoint every 3s until server wakes up (2m timeout + offline handling)
+  useEffect(() => {
+    if (serverStatus === "ready") return;
+
+    let cancelled = false;
+    let retryTimer: number | null = null;
+    let activeController: AbortController | null = null;
+    const startedAt = Date.now();
+
+    const clearPending = () => {
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      if (activeController) {
+        activeController.abort();
+        activeController = null;
+      }
+    };
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      if (Date.now() - startedAt >= HEALTH_TIMEOUT_MS) {
+        setServerStatus("timeout");
+        return;
+      }
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        void checkHealth();
+      }, HEALTH_RETRY_MS);
+    };
+
+    const checkHealth = async () => {
+      if (cancelled) return;
+
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setServerStatus("offline");
+        return;
+      }
+
+      if (Date.now() - startedAt >= HEALTH_TIMEOUT_MS) {
+        setServerStatus("timeout");
+        return;
+      }
+
+      const controller = new AbortController();
+      activeController = controller;
+      const reqTimeout = window.setTimeout(() => controller.abort(), HEALTH_REQUEST_TIMEOUT_MS);
+
+      try {
+        const res = await fetch("/api/health", {
+          method: "GET",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        window.clearTimeout(reqTimeout);
+        if (activeController === controller) activeController = null;
+        if (cancelled) return;
+
+        if (res.ok) {
+          const data = (await res.json().catch(() => null)) as { ok?: boolean } | null;
+          if (data?.ok === true) {
+            setServerStatus("ready");
+            return;
+          }
+        }
+        scheduleNext();
+      } catch {
+        window.clearTimeout(reqTimeout);
+        if (activeController === controller) activeController = null;
+        if (cancelled) return;
+
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          setServerStatus("offline");
+          return;
+        }
+        scheduleNext();
+      }
+    };
+
+    const handleOffline = () => {
+      clearPending();
+      if (!cancelled) setServerStatus("offline");
+    };
+
+    const handleOnline = () => {
+      if (!cancelled) {
+        setServerStatus("waking");
+        setHealthRetryCycle((prev) => prev + 1);
+      }
+    };
+
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+
+    if (serverStatus === "waking") {
+      void checkHealth();
+    }
+
+    return () => {
+      cancelled = true;
+      clearPending();
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [healthRetryCycle, serverStatus]);
+
+  // Instant local cache hydration on mount (critical for slow connections)
   useEffect(() => {
     try {
       const cachedRaw = window.localStorage.getItem(STATE_CACHE_KEY);
@@ -281,6 +405,11 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
+  }, []);
+
+  // Backend sync once server health check reports ready
+  useEffect(() => {
+    if (serverStatus !== "ready") return;
 
     fetch("/api/pee/state", {
       headers: getGeminiAuthHeaders(apiKeyRef.current),
@@ -316,7 +445,7 @@ export default function App() {
       .catch(() => {
         setErrorMsg("Could not connect to P.I backend.");
       });
-  }, []);
+  }, [serverStatus]);
 
   const audioUrlRef = useRef<string | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -1244,11 +1373,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!apiKey) return;
+    if (serverStatus !== "ready" || !apiKey) return;
     cueAudioCacheRef.current = {};
     cuesPreloadedRef.current = false;
     void preloadVoiceCues(true);
-  }, [apiKey, preloadVoiceCues, settings.language, settings.ttsProvider, settings.voiceName]);
+  }, [apiKey, preloadVoiceCues, serverStatus, settings.language, settings.ttsProvider, settings.voiceName]);
 
   // Automatically probe and switch back to Gemini TTS (Fenrir) as soon as quota recovers
   useEffect(() => {
@@ -3112,6 +3241,15 @@ export default function App() {
     ttsNextRetryAtRef.current = null;
   }, [clearStreamingDraft, stopListening, stopSpeechOutput, updateStatus]);
 
+  if (serverStatus !== "ready") {
+    return (
+      <ServerWakeScreen
+        state={serverStatus}
+        onRetry={handleRetryServerCheck}
+      />
+    );
+  }
+
   if (!apiKey) {
     return <ApiKeyGate onSaveKey={handleSaveApiKey} />;
   }
@@ -3120,6 +3258,7 @@ export default function App() {
     <div className="relative min-h-dvh flex flex-col text-[#F0F3F8] transition-colors duration-500">
       <EdgeRgbVisualizer
         isOn={isOn}
+        status={status}
         isLowPowerActive={isLowPowerActive}
         energyRef={visualizerEnergyRef}
       />
