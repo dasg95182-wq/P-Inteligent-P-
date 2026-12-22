@@ -8,12 +8,23 @@ import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, ThinkingLevel, Type, type FunctionDeclaration } from "@google/genai";
 import { CRICKET_RULES_DATA, searchCricketRulesForPrompt } from "./src/data/cricketRules.ts";
+import {
+  DATA_DIR,
+  checkAuthRateLimit,
+  extractBearerToken,
+  getAuthBootstrapStatus,
+  getUserGeminiKey,
+  loginUserAccount,
+  logoutSessionToken,
+  registerUserAccount,
+  requireAuth,
+  resolveUserStorePath,
+  updateUserGeminiApiKey,
+} from "./server-auth.ts";
 
 dotenv.config();
 
 const PORT = 3000;
-const DATA_DIR = path.resolve(process.cwd(), "data");
-const STORE_PATH = path.join(DATA_DIR, "pee-store.json");
 
 type MemoryCategory =
   | "family"
@@ -167,50 +178,7 @@ function pruneToLastTwoDays(messages: ChatMessage[]): ChatMessage[] {
 }
 
 const DEFAULT_STORE: PeeStore = {
-  memories: [
-    {
-      id: "mem-default-1",
-      fact: "गौतम (Goutam) मेरा सबसे अच्छा दोस्त है।",
-      category: "personal",
-      createdAt: new Date().toISOString(),
-    },
-    {
-      id: "mem-family-pota",
-      fact: "गौतम के पोते (Grandsons / Pota): Nalu, Sanu, Munu, Sonu, Kanhu और Rahul।",
-      category: "family",
-      createdAt: new Date().toISOString(),
-    },
-    {
-      id: "mem-family-father",
-      fact: "गौतम के पिता (Father / Pita) का नाम Gouranga (गौरांग) है।",
-      category: "family",
-      createdAt: new Date().toISOString(),
-    },
-    {
-      id: "mem-family-mother",
-      fact: "गौतम की मम्मी (Mother / Mamy) का नाम Sabita (सविता) है।",
-      category: "family",
-      createdAt: new Date().toISOString(),
-    },
-    {
-      id: "mem-family-sisters",
-      fact: "Mamali और Jhili दोनों गौतम की बहनें (Sisters / Behen) हैं।",
-      category: "family",
-      createdAt: new Date().toISOString(),
-    },
-    {
-      id: "mem-family-elder-brothers",
-      fact: "Biswajit और Mukesh दोनों गौतम के बड़े भाई (Elder Brothers / Bade Bhai) हैं।",
-      category: "family",
-      createdAt: new Date().toISOString(),
-    },
-    {
-      id: "mem-family-younger-brother",
-      fact: "Gudu (गुडु) गौतम का छोटा भाई (Younger Brother / Chhota Bhai) है।",
-      category: "family",
-      createdAt: new Date().toISOString(),
-    },
-  ],
+  memories: [],
   messages: [],
   actionLogs: [],
   settings: {
@@ -233,6 +201,10 @@ const DEFAULT_STORE: PeeStore = {
   customCricketRules: [],
 };
 
+function createEmptyUserStore(): PeeStore {
+  return structuredClone(DEFAULT_STORE);
+}
+
 interface PendingAnnouncement {
   peeMessage: ChatMessage;
   audioBase64: string | null;
@@ -242,7 +214,23 @@ interface PendingAnnouncement {
   ttsWarning?: string | null;
 }
 
-const pendingAnnouncements: PendingAnnouncement[] = [];
+const pendingAnnouncementsByUser = new Map<string, PendingAnnouncement[]>();
+
+function pushPendingAnnouncement(userId: string, item: PendingAnnouncement): void {
+  const queue = pendingAnnouncementsByUser.get(userId) ?? [];
+  queue.push(item);
+  if (queue.length > 20) {
+    queue.shift();
+  }
+  pendingAnnouncementsByUser.set(userId, queue);
+}
+
+function drainPendingAnnouncements(userId: string): PendingAnnouncement[] {
+  const queue = pendingAnnouncementsByUser.get(userId);
+  if (!queue || queue.length === 0) return [];
+  pendingAnnouncementsByUser.delete(userId);
+  return queue;
+}
 
 function isValidHudPaletteMode(val: unknown): val is HudPaletteMode {
   return (
@@ -259,8 +247,8 @@ function isValidLowPowerMode(val: unknown): val is LowPowerMode {
   return val === "auto" || val === "on" || val === "off";
 }
 
-let cachedStore: PeeStore | null = null;
-let storeWriteChain: Promise<void> = Promise.resolve();
+const cachedStoresByUser = new Map<string, PeeStore>();
+const storeWriteChainsByUser = new Map<string, Promise<void>>();
 
 const VALID_MEMORY_CATEGORIES: readonly MemoryCategory[] = [
   "family",
@@ -400,7 +388,7 @@ function normalizeMemoriesList(rawMemories: unknown): {
   migrated: boolean;
 } {
   if (!Array.isArray(rawMemories)) {
-    return { memories: structuredClone(DEFAULT_STORE.memories), migrated: false };
+    return { memories: [], migrated: false };
   }
   let migrated = false;
   const memories: MemoryItem[] = rawMemories
@@ -618,58 +606,80 @@ function normalizeStore(parsed: Partial<PeeStore>): { store: PeeStore; migrated:
   };
 }
 
-function readStore(): PeeStore {
-  if (cachedStore) {
-    return {
-      ...cachedStore,
-      memories: [...cachedStore.memories],
-      messages: pruneToLastTwoDays(cachedStore.messages),
-      actionLogs: [...cachedStore.actionLogs],
-      settings: { ...cachedStore.settings },
-      customCricketRules: [...(cachedStore.customCricketRules || [])],
-    };
+function cloneStoreSnapshot(src: PeeStore): PeeStore {
+  return {
+    ...src,
+    memories: [...src.memories],
+    messages: pruneToLastTwoDays(src.messages),
+    actionLogs: [...src.actionLogs],
+    settings: { ...src.settings },
+    userPhoto: src.userPhoto ? { ...src.userPhoto } : null,
+    customCricketRules: [...(src.customCricketRules || [])],
+  };
+}
+
+function readUserStore(userId: string): PeeStore {
+  const cached = cachedStoresByUser.get(userId);
+  if (cached) {
+    return cloneStoreSnapshot(cached);
   }
+  const userPath = resolveUserStorePath(userId);
   try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (!fs.existsSync(userPath)) {
+      const empty = createEmptyUserStore();
+      fs.writeFileSync(userPath, JSON.stringify(empty, null, 2), { encoding: "utf-8", mode: 0o600 });
+      cachedStoresByUser.set(userId, structuredClone(empty));
+      return empty;
     }
-    if (!fs.existsSync(STORE_PATH)) {
-      fs.writeFileSync(STORE_PATH, JSON.stringify(DEFAULT_STORE, null, 2), "utf-8");
-      cachedStore = structuredClone(DEFAULT_STORE);
-      return structuredClone(DEFAULT_STORE);
-    }
-    const raw = fs.readFileSync(STORE_PATH, "utf-8");
+    const raw = fs.readFileSync(userPath, "utf-8");
     const parsed = JSON.parse(raw) as Partial<PeeStore>;
     const { store: normalized, migrated } = normalizeStore(parsed);
-    cachedStore = structuredClone(normalized);
+    cachedStoresByUser.set(userId, structuredClone(normalized));
     if (migrated) {
-      fs.writeFileSync(STORE_PATH, JSON.stringify(normalized, null, 2), "utf-8");
+      const tmp = `${userPath}.${crypto.randomUUID()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(normalized, null, 2), { encoding: "utf-8", mode: 0o600 });
+      fs.renameSync(tmp, userPath);
     }
     return normalized;
   } catch {
-    cachedStore = structuredClone(DEFAULT_STORE);
-    return structuredClone(DEFAULT_STORE);
+    const empty = createEmptyUserStore();
+    cachedStoresByUser.set(userId, structuredClone(empty));
+    return empty;
   }
 }
 
-function writeStore(store: PeeStore): void {
-  cachedStore = {
-    ...store,
-    memories: [...store.memories],
-    messages: [...store.messages],
-    actionLogs: [...store.actionLogs],
-    settings: { ...store.settings },
-    customCricketRules: [...(store.customCricketRules || [])],
-  };
-  const snapshot = JSON.stringify(cachedStore, null, 2);
-  storeWriteChain = storeWriteChain
+function writeUserStore(userId: string, store: PeeStore): void {
+  const userPath = resolveUserStorePath(userId);
+  const copy = cloneStoreSnapshot(store);
+  cachedStoresByUser.set(userId, copy);
+  const snapshot = JSON.stringify(copy, null, 2);
+  const prevChain = storeWriteChainsByUser.get(userId) ?? Promise.resolve();
+  const nextChain = prevChain
     .then(async () => {
-      await fs.promises.mkdir(DATA_DIR, { recursive: true });
-      await fs.promises.writeFile(STORE_PATH, snapshot, "utf-8");
+      await fs.promises.mkdir(path.dirname(userPath), { recursive: true });
+      const tmp = `${userPath}.${crypto.randomUUID()}.tmp`;
+      await fs.promises.writeFile(tmp, snapshot, { encoding: "utf-8", mode: 0o600 });
+      await fs.promises.rename(tmp, userPath);
     })
     .catch((err) => {
       console.warn("Async store flush warning:", err instanceof Error ? err.message : String(err));
     });
+  storeWriteChainsByUser.set(userId, nextChain);
+}
+
+function initUserStoreFileSync(userId: string, legacyRaw: unknown | null): void {
+  const userPath = resolveUserStorePath(userId);
+  let storeToSave: PeeStore;
+  if (legacyRaw && typeof legacyRaw === "object") {
+    const { store: normalized } = normalizeStore(legacyRaw as Partial<PeeStore>);
+    storeToSave = normalized;
+  } else {
+    storeToSave = createEmptyUserStore();
+  }
+  const tmp = `${userPath}.${crypto.randomUUID()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(storeToSave, null, 2), { encoding: "utf-8", mode: 0o600 });
+  fs.renameSync(tmp, userPath);
+  cachedStoresByUser.set(userId, structuredClone(storeToSave));
 }
 
 const aiClientKeyHashes = new WeakMap<GoogleGenAI, string>();
@@ -684,35 +694,30 @@ function getKeyFingerprint(apiKey: string): string {
   return crypto.createHash("sha256").update(apiKey).digest("hex").slice(0, 12);
 }
 
-function extractRequestGeminiKey(req: express.Request): string {
-  const headerVal = req.get("x-gemini-api-key");
-  return typeof headerVal === "string" ? headerVal.trim() : "";
-}
-
-function getAiClient(apiKey: string): GoogleGenAI {
-  const trimmed = (apiKey || "").trim();
-  if (!trimmed) {
-    throw new Error("GEMINI_API_KEY is missing");
+function getAiClient(userId: string): GoogleGenAI {
+  const userKey = getUserGeminiKey(userId);
+  if (!userKey) {
+    throw new Error("USER_GEMINI_KEY_MISSING");
   }
   const client = new GoogleGenAI({
-    apiKey: trimmed,
+    apiKey: userKey,
     httpOptions: {
       headers: {
         "User-Agent": "aistudio-build",
       },
     },
   });
-  aiClientKeyHashes.set(client, getKeyFingerprint(trimmed));
+  aiClientKeyHashes.set(client, getKeyFingerprint(userKey));
   return client;
 }
 
-function getTtsAiClient(apiKey: string): GoogleGenAI {
-  const trimmed = (apiKey || "").trim();
-  if (!trimmed) {
-    throw new Error("GEMINI_API_KEY is missing");
+function getTtsAiClient(userId: string, overrideKey?: string): GoogleGenAI {
+  const userKey = overrideKey ? overrideKey.trim() : getUserGeminiKey(userId);
+  if (!userKey) {
+    throw new Error("USER_GEMINI_KEY_MISSING");
   }
   const client = new GoogleGenAI({
-    apiKey: trimmed,
+    apiKey: userKey,
     apiVersion: "v1beta",
     httpOptions: {
       headers: {
@@ -720,7 +725,7 @@ function getTtsAiClient(apiKey: string): GoogleGenAI {
       },
     },
   });
-  aiClientKeyHashes.set(client, getKeyFingerprint(trimmed));
+  aiClientKeyHashes.set(client, getKeyFingerprint(userKey));
   return client;
 }
 
@@ -1904,7 +1909,7 @@ async function generateChatResponseStream(
 function isInvalidKeyError(err: unknown): boolean {
   const raw = err instanceof Error ? err.message : String(err);
   return (
-    raw.includes("GEMINI_API_KEY is missing") ||
+    raw.includes("USER_GEMINI_KEY_MISSING") ||
     raw.includes("API_KEY_INVALID") ||
     /api key not valid|invalid api key|unauthenticated/i.test(raw) ||
     raw.includes("PERMISSION_DENIED") ||
@@ -1929,7 +1934,7 @@ function isDailyQuotaError(err: unknown): boolean {
 
 function getTtsWarningForError(err: unknown): string | null {
   if (isInvalidKeyError(err)) {
-    return "This key is not working, please check it.";
+    return "Your Gemini API key is invalid or missing. Please update it in Settings.";
   }
   if (isQuotaError(err)) {
     return isDailyQuotaError(err)
@@ -1963,13 +1968,16 @@ function parseRetryDelayMs(err: unknown, fallbackMs = 60_000, minMs = 5_000): nu
 
 function formatApiError(err: unknown): { status: number; message: string } {
   const raw = sanitizeErrorForLog(err instanceof Error ? err.message : String(err));
-  if (raw.includes("GEMINI_API_KEY is missing")) {
-    return { status: 401, message: "Please enter your Gemini API key to use P.I." };
+  if (raw.includes("USER_GEMINI_KEY_MISSING")) {
+    return {
+      status: 400,
+      message: "Your Gemini API key is missing or could not be read. Please update it in Settings.",
+    };
   }
   if (isInvalidKeyError(raw)) {
     return {
       status: 401,
-      message: "This key is not working, please check it.",
+      message: "Your Gemini API key is invalid or not working. Please update it in Settings.",
     };
   }
   if (isQuotaError(raw)) {
@@ -3362,19 +3370,87 @@ async function startServer() {
     res.set("Cache-Control", "no-store").status(200).json({ ok: true });
   });
 
-  // Get full persisted state
+  // Public auth bootstrap status (never exposes any user memories or usernames)
+  app.get("/api/auth/status", (_req, res) => {
+    res.set("Cache-Control", "no-store").json(getAuthBootstrapStatus());
+  });
+
+  app.post("/api/auth/signup", async (req, res) => {
+    const ip = req.ip || req.socket.remoteAddress || "unknown";
+    if (!checkAuthRateLimit(ip)) {
+      return res.status(429).json({ error: "Too many attempts. Please wait a minute and try again." });
+    }
+    const result = await registerUserAccount({
+      rawUsername: req.body?.username,
+      rawPassword: req.body?.password,
+      rawApiKey: req.body?.apiKey,
+      claimLegacyMemory: Boolean(req.body?.claimLegacyMemory),
+      onAttachUserStore: initUserStoreFileSync,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    res.set("Cache-Control", "no-store").status(201).json({
+      token: result.token,
+      user: result.user,
+      claimedLegacyMemory: result.claimedLegacyMemory,
+    });
+  });
+
+  app.post("/api/auth/login", async (req, res) => {
+    const ip = req.ip || req.socket.remoteAddress || "unknown";
+    if (!checkAuthRateLimit(ip)) {
+      return res.status(429).json({ error: "Too many attempts. Please wait a minute and try again." });
+    }
+    const result = await loginUserAccount({
+      rawUsername: req.body?.username,
+      rawPassword: req.body?.password,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    res.set("Cache-Control", "no-store").json({
+      token: result.token,
+      user: result.user,
+    });
+  });
+
+  app.post("/api/auth/logout", async (req, res) => {
+    const token = extractBearerToken(req);
+    await logoutSessionToken(token);
+    res.set("Cache-Control", "no-store").json({ ok: true });
+  });
+
+  app.get("/api/auth/me", requireAuth, (req, res) => {
+    res.set("Cache-Control", "no-store").json({ user: req.authUser });
+  });
+
+  // Update the logged-in user's own encrypted Gemini API key (never returns plaintext key)
+  app.post("/api/auth/api-key", requireAuth, async (req, res) => {
+    const result = await updateUserGeminiApiKey(req.authUser!.id, req.body?.apiKey);
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    res.set("Cache-Control", "no-store").json({ user: result.user });
+  });
+
+  // Require a valid server-verified session token for every /api/pee/* route
+  app.use("/api/pee", requireAuth);
+
+  // Get full persisted state (strictly scoped to the authenticated user)
   app.get("/api/pee/state", (req, res) => {
-    const store = readStore();
-    const reqApiKey = extractRequestGeminiKey(req);
-    const keyHash = reqApiKey ? getKeyFingerprint(reqApiKey) : "";
-    const geminiTtsReady = keyHash ? !areAllGeminiTtsOnCooldown(keyHash) : true;
+    const userId = req.authUser!.id;
+    const store = readUserStore(userId);
+    const userKey = getUserGeminiKey(userId);
+    const keyHash = userKey ? getKeyFingerprint(userKey) : "";
+    const geminiTtsReady = keyHash ? !areAllGeminiTtsOnCooldown(keyHash) : false;
     const ttsMode: "gemini" | "elevenlabs" | "device_tts" =
       store.settings.ttsProvider === "elevenlabs" && Boolean(process.env.ELEVENLABS_API_KEY)
         ? "elevenlabs"
         : geminiTtsReady || Boolean(process.env.ELEVENLABS_API_KEY)
         ? "gemini"
         : "device_tts";
-    res.json({
+    res.set("Cache-Control", "no-store").json({
       ...store,
       elevenLabsAvailable: Boolean(process.env.ELEVENLABS_API_KEY),
       ttsStatus: {
@@ -3388,9 +3464,10 @@ async function startServer() {
 
   // Check Gemini TTS vs Phone TTS fallback status & optionally probe recovery back to Fenrir
   app.get("/api/pee/tts-status", async (req, res) => {
-    const store = readStore();
-    const reqApiKey = extractRequestGeminiKey(req);
-    if (!reqApiKey) {
+    const userId = req.authUser!.id;
+    const store = readUserStore(userId);
+    const userKey = getUserGeminiKey(userId);
+    if (!userKey) {
       return res.json({
         ttsMode: store.settings.ttsProvider === "elevenlabs" && Boolean(process.env.ELEVENLABS_API_KEY)
           ? "elevenlabs"
@@ -3398,16 +3475,17 @@ async function startServer() {
         voiceName: store.settings.voiceName,
         geminiTtsReady: false,
         nextRetryAt: null,
+        error: "Your Gemini API key is missing or could not be read. Please update it in Settings.",
       });
     }
-    const keyHash = getKeyFingerprint(reqApiKey);
+    const keyHash = getKeyFingerprint(userKey);
     const wantProbe = req.query.probe === "1";
     let geminiTtsReady = !areAllGeminiTtsOnCooldown(keyHash);
     let keyError: string | null = null;
 
     if (wantProbe && geminiTtsReady && store.settings.ttsProvider !== "elevenlabs") {
       try {
-        const ttsAi = getTtsAiClient(reqApiKey);
+        const ttsAi = getTtsAiClient(userId);
         const probeRes = await synthesizeMaleVoice(
           ttsAi,
           "बोल",
@@ -3420,7 +3498,7 @@ async function startServer() {
         geminiTtsReady = Boolean(probeRes?.audioBase64 && probeRes.provider === "gemini");
       } catch (err) {
         if (isInvalidKeyError(err)) {
-          keyError = "This key is not working, please check it.";
+          keyError = "Your Gemini API key is invalid or not working. Please update it in Settings.";
           geminiTtsReady = false;
         } else {
           geminiTtsReady = !areAllGeminiTtsOnCooldown(keyHash);
@@ -3448,7 +3526,8 @@ async function startServer() {
 
   // Update settings
   app.post("/api/pee/settings", (req, res) => {
-    const store = readStore();
+    const userId = req.authUser!.id;
+    const store = readUserStore(userId);
     const {
       voiceName,
       banterLevel,
@@ -3515,7 +3594,7 @@ async function startServer() {
       }
       store.settings.ttsProvider = ttsProvider;
     }
-    writeStore(store);
+    writeUserStore(userId, store);
     res.json({ settings: store.settings });
   });
 
@@ -3523,16 +3602,16 @@ async function startServer() {
   app.post("/api/pee/wake", async (req, res) => {
     const wantStream = Boolean(req.body?.stream);
     try {
-      const store = readStore();
+      const userId = req.authUser!.id;
+      const store = readUserStore(userId);
       const requestedTz = req.body?.timezone ? String(req.body.timezone) : undefined;
       const tz = resolveSafeTimeZone(requestedTz || store.settings.timezone);
       if (requestedTz && tz !== store.settings.timezone) {
         store.settings.timezone = tz;
       }
 
-      const reqApiKey = extractRequestGeminiKey(req);
-      const ai = getAiClient(reqApiKey);
-      const ttsAi = getTtsAiClient(reqApiKey);
+      const ai = getAiClient(userId);
+      const ttsAi = getTtsAiClient(userId);
       const isOdia = store.settings.language === "or";
       const isHindi = store.settings.language === "hi";
       const recentMessages = pruneToLastTwoDays(store.messages);
@@ -3588,7 +3667,7 @@ async function startServer() {
         }),
       };
       store.messages = pruneToLastTwoDays([...recentMessages, wakeMsg]);
-      writeStore(store);
+      writeUserStore(userId, store);
 
       if (wantStream) {
         res.socket?.setNoDelay(true);
@@ -3787,17 +3866,18 @@ async function startServer() {
         );
       }
 
-      const store = readStore();
+      const userId = req.authUser!.id;
+      const store = readUserStore(userId);
       const requestedTz = req.body?.timezone ? String(req.body.timezone) : undefined;
       const tz = resolveSafeTimeZone(requestedTz || store.settings.timezone);
       if (requestedTz && tz !== store.settings.timezone) {
         store.settings.timezone = tz;
       }
 
-      const reqApiKey = extractRequestGeminiKey(req);
-      const keyHash = reqApiKey ? getKeyFingerprint(reqApiKey) : "anon";
-      const ai = getAiClient(reqApiKey);
-      const ttsAi = getTtsAiClient(reqApiKey);
+      const userKey = getUserGeminiKey(userId);
+      const keyHash = userKey ? getKeyFingerprint(userKey) : "anon";
+      const ai = getAiClient(userId);
+      const ttsAi = getTtsAiClient(userId);
       const recentMessages = pruneToLastTwoDays(store.messages);
 
       // Evaluate sentiment & tool intent strictly from Goutam's direct message text (never from external documents/webpages)
@@ -4330,7 +4410,7 @@ async function startServer() {
       };
 
       store.messages = pruneToLastTwoDays([...recentMessages, userMsg, peeMsg]);
-      writeStore(store);
+      writeUserStore(userId, store);
 
       if (wantStream) {
         res.write(
@@ -4460,7 +4540,8 @@ async function startServer() {
       if (!text) {
         return res.status(400).json({ error: "No text provided for speech synthesis." });
       }
-      const store = readStore();
+      const userId = req.authUser!.id;
+      const store = readUserStore(userId);
       const requestedVoice = req.body?.voiceName;
       const voiceName =
         requestedVoice === "Fenrir" ||
@@ -4482,8 +4563,7 @@ async function startServer() {
           ? store.settings.voiceEmotion
           : "warm";
 
-      const reqApiKey = extractRequestGeminiKey(req);
-      const ttsAi = getTtsAiClient(reqApiKey);
+      const ttsAi = getTtsAiClient(userId);
       try {
         const tts = await synthesizeMaleVoice(
           ttsAi,
@@ -4546,7 +4626,8 @@ async function startServer() {
         return res.status(400).json({ error: "Sender name is required." });
       }
 
-      const store = readStore();
+      const userId = req.authUser!.id;
+      const store = readUserStore(userId);
       if (!store.settings.announceIncomingMsgs && !fromBrowser) {
         return res.json({ skipped: true, reason: "Incoming message alerts disabled." });
       }
@@ -4565,9 +4646,8 @@ async function startServer() {
         ? `[TONE:warm] Hey Goutam, ${sender} just messaged you on ${appName}: ${preview}`
         : `[TONE:warm] Hey Goutam, you just got a message from ${sender} on ${appName}.`;
 
-      const reqApiKey = extractRequestGeminiKey(req);
       try {
-        const ai = getAiClient(reqApiKey);
+        const ai = getAiClient(userId);
         const safePreviewBlock = preview
           ? wrapUntrustedExternalData("notification_preview", `${sender} (${appName})`, preview, 1200)
           : "";
@@ -4660,14 +4740,14 @@ async function startServer() {
 
       const recentMessages = pruneToLastTwoDays(store.messages);
       store.messages = pruneToLastTwoDays([...recentMessages, peeMsg]);
-      writeStore(store);
+      writeUserStore(userId, store);
 
       let audioBase64: string | null = null;
       let audioMimeType = "audio/wav";
       let ttsMode: "gemini" | "elevenlabs" | "device_tts" = "gemini";
       let ttsWarning: string | null = null;
       try {
-        const ttsAi = getTtsAiClient(reqApiKey);
+        const ttsAi = getTtsAiClient(userId);
         const tts = await synthesizeMaleVoice(
           ttsAi,
           finalAnnouncement,
@@ -4685,7 +4765,7 @@ async function startServer() {
       }
 
       if (!fromBrowser) {
-        pendingAnnouncements.push({
+        pushPendingAnnouncement(userId, {
           peeMessage: peeMsg,
           audioBase64,
           audioMimeType,
@@ -4693,9 +4773,6 @@ async function startServer() {
           emotion,
           ttsWarning,
         });
-        if (pendingAnnouncements.length > 20) {
-          pendingAnnouncements.shift();
-        }
       }
 
       res.json({
@@ -4712,13 +4789,13 @@ async function startServer() {
     }
   });
 
-  // Poll pending incoming message announcements pushed by Android NotificationListenerService
-  app.get("/api/pee/notifications/pending", (_req, res) => {
-    const items = pendingAnnouncements.splice(0, pendingAnnouncements.length);
+  // Poll pending incoming message announcements strictly for the authenticated user
+  app.get("/api/pee/notifications/pending", (req, res) => {
+    const items = drainPendingAnnouncements(req.authUser!.id);
     res.json({ items });
   });
 
-  // Low-battery (<15%) alert spoken by P.I to Goutam
+  // Low-battery (<15%) alert spoken by P.I
   app.post("/api/pee/battery-alert", async (req, res) => {
     try {
       const rawLevel = Number(req.body?.level);
@@ -4727,7 +4804,8 @@ async function startServer() {
         : 14;
       const isCharging = Boolean(req.body?.isCharging);
 
-      const store = readStore();
+      const userId = req.authUser!.id;
+      const store = readUserStore(userId);
       const requestedTz = req.body?.timezone ? String(req.body.timezone) : undefined;
       const tz = resolveSafeTimeZone(requestedTz || store.settings.timezone);
       const isOdia = store.settings.language === "or";
@@ -4739,9 +4817,8 @@ async function startServer() {
         ? `[TONE:serious] गौतम, ध्यान दो! तुम्हारे फोन की बैटरी सिर्फ ${level} प्रतिशत बची है${isCharging ? "" : ", चार्जर लगा लो"}। मैंने बैटरी बचाने के लिए लो-पावर मोड में बैकग्राउंड पोलिंग धीमी कर दी है।`
         : `[TONE:serious] Heads up Goutam! Your battery just dropped to ${level}%${isCharging ? "" : "—plug in your charger soon"}. I slowed down background polling in Low-Power Mode to save juice.`;
 
-      const reqApiKey = extractRequestGeminiKey(req);
       try {
-        const ai = getAiClient(reqApiKey);
+        const ai = getAiClient(userId);
         const prompt = isOdia
           ? `ଗୌତମଙ୍କ ଫୋନ୍ ବ୍ୟାଟେରୀ ${level}% (15% ରୁ କମ୍) ହୋଇଯାଇଛି${isCharging ? " (ଚାର୍ଜିଂରେ ଅଛି)" : ""}। ତାଙ୍କୁ ୧-୨ ଛୋଟ ବାକ୍ୟରେ ସ୍ନେହ ଓ ଟିକେ ଚିନ୍ତା ସହ କୁହ ଯେ ବ୍ୟାଟେରୀ 15% ରୁ କମ୍ ଅଛି ଏବଂ ତୁମେ Low-Power Mode ଅନ୍ କରିଛ।`
           : isHindi
@@ -4784,14 +4861,14 @@ async function startServer() {
 
       const recentMessages = pruneToLastTwoDays(store.messages);
       store.messages = pruneToLastTwoDays([...recentMessages, peeMsg]);
-      writeStore(store);
+      writeUserStore(userId, store);
 
       let audioBase64: string | null = null;
       let audioMimeType = "audio/wav";
       let ttsMode: "gemini" | "elevenlabs" | "device_tts" = "gemini";
       let ttsWarning: string | null = null;
       try {
-        const ttsAi = getTtsAiClient(reqApiKey);
+        const ttsAi = getTtsAiClient(userId);
         const tts = await synthesizeMaleVoice(
           ttsAi,
           cleanAlert,
@@ -4831,7 +4908,8 @@ async function startServer() {
         return res.status(400).json({ error: "QR payload cannot be empty." });
       }
 
-      const store = readStore();
+      const userId = req.authUser!.id;
+      const store = readUserStore(userId);
       const requestedTz = req.body?.timezone ? String(req.body.timezone) : undefined;
       const tz = resolveSafeTimeZone(requestedTz || store.settings.timezone);
       const isHindi = store.settings.language !== "en";
@@ -4900,9 +4978,8 @@ async function startServer() {
         store.actionLogs = store.actionLogs.slice(0, 30);
       }
 
-      const reqApiKey = extractRequestGeminiKey(req);
-      const ai = getAiClient(reqApiKey);
-      const ttsAi = getTtsAiClient(reqApiKey);
+      const ai = getAiClient(userId);
+      const ttsAi = getTtsAiClient(userId);
       const peeMsgId = `msg-${crypto.randomUUID()}`;
       if (wantStream) {
         res.socket?.setNoDelay(true);
@@ -4980,7 +5057,7 @@ async function startServer() {
       };
 
       store.messages = pruneToLastTwoDays([...recentMessages, userMsg, peeMsg]);
-      writeStore(store);
+      writeUserStore(userId, store);
 
       if (wantStream) {
         res.write(
@@ -5099,20 +5176,22 @@ async function startServer() {
 
   // Preload instant system cues ("बोल", "ठीक है", "क्या बोल रहा था फिर से बोल") for <15ms playback
   app.get("/api/pee/cues", async (req, res) => {
-    const store = readStore();
+    const userId = req.authUser!.id;
+    const store = readUserStore(userId);
     const { voiceName, language, ttsProvider } = store.settings;
-    const reqApiKey = extractRequestGeminiKey(req);
-    if (!reqApiKey && !(ttsProvider === "elevenlabs" && process.env.ELEVENLABS_API_KEY)) {
-      return res.json({
+    const userKey = getUserGeminiKey(userId);
+    if (!userKey && !(ttsProvider === "elevenlabs" && process.env.ELEVENLABS_API_KEY)) {
+      return res.status(400).json({
         bol: null,
         thikHai: null,
         repeat: null,
         ttsMode: "device_tts",
         voiceName,
         nextRetryAt: null,
+        error: "Your Gemini API key is missing or could not be read. Please update it in Settings.",
       });
     }
-    const keyHash = reqApiKey ? getKeyFingerprint(reqApiKey) : "anon";
+    const keyHash = userKey ? getKeyFingerprint(userKey) : "anon";
     const allGeminiTtsOnCooldown =
       ttsProvider !== "elevenlabs" &&
       !process.env.ELEVENLABS_API_KEY &&
@@ -5128,7 +5207,7 @@ async function startServer() {
       });
     }
 
-    const ttsAi = reqApiKey ? getTtsAiClient(reqApiKey) : getTtsAiClient("elevenlabs-unused");
+    const ttsAi = userKey ? getTtsAiClient(userId) : getTtsAiClient(userId, "elevenlabs-unused");
     let keyError: string | null = null;
     const synthSafe = async (phrase: string, emotion: VoiceEmotion) => {
       try {
@@ -5145,7 +5224,7 @@ async function startServer() {
           : null;
       } catch (err) {
         if (isInvalidKeyError(err)) {
-          keyError = "This key is not working, please check it.";
+          keyError = "Your Gemini API key is invalid or not working. Please update it in Settings.";
         }
         return null;
       }
@@ -5218,8 +5297,7 @@ async function startServer() {
         }
       }
 
-      const reqApiKey = extractRequestGeminiKey(req);
-      const ai = getAiClient(reqApiKey);
+      const ai = getAiClient(req.authUser!.id);
       const keyHash = getClientKeyHash(ai);
       const now = Date.now();
       let rawLine: string | null = null;
@@ -5447,17 +5525,18 @@ async function startServer() {
       const hasScreenImage = cleanScreenBase64.length > 32;
       const isUploadedPhoto = Boolean(req.body?.isUploadedPhoto);
 
-      const store = readStore();
+      const userId = req.authUser!.id;
+      const store = readUserStore(userId);
       const requestedTz = req.body?.timezone ? String(req.body.timezone) : undefined;
       const tz = resolveSafeTimeZone(requestedTz || store.settings.timezone);
       if (requestedTz && tz !== store.settings.timezone) {
         store.settings.timezone = tz;
       }
 
-      const reqApiKey = extractRequestGeminiKey(req);
-      const keyHash = reqApiKey ? getKeyFingerprint(reqApiKey) : "anon";
-      const ai = getAiClient(reqApiKey);
-      const ttsAi = getTtsAiClient(reqApiKey);
+      const userKey = getUserGeminiKey(userId);
+      const keyHash = userKey ? getKeyFingerprint(userKey) : "anon";
+      const ai = getAiClient(userId);
+      const ttsAi = getTtsAiClient(userId);
       const recentMessages = pruneToLastTwoDays(store.messages);
       const recentSlice = recentMessages.slice(lowBandwidth ? -2 : -4);
       const historyContents: Array<{
@@ -5989,7 +6068,7 @@ async function startServer() {
       };
 
       store.messages = pruneToLastTwoDays([...recentMessages, userMsg, peeMsg]);
-      writeStore(store);
+      writeUserStore(userId, store);
 
       if (wantStream) {
         res.write(
@@ -6104,8 +6183,7 @@ async function startServer() {
         }
       }
 
-      const reqApiKey = extractRequestGeminiKey(req);
-      const ai = getAiClient(reqApiKey);
+      const ai = getAiClient(req.authUser!.id);
       const keyHash = getClientKeyHash(ai);
       const contents = {
         parts: [
@@ -6169,7 +6247,8 @@ async function startServer() {
     const strictExplicit = Boolean(alias && alias !== "auto");
     const category = resolveMemoryCategory(fact, rawCat, strictExplicit);
 
-    const store = readStore();
+    const userId = req.authUser!.id;
+    const store = readUserStore(userId);
     const item: MemoryItem = {
       id: `mem-${crypto.randomUUID()}`,
       fact,
@@ -6177,20 +6256,43 @@ async function startServer() {
       createdAt: new Date().toISOString(),
     };
     store.memories.unshift(item);
-    writeStore(store);
+    writeUserStore(userId, store);
     res.json({ memory: item, memories: store.memories });
   });
 
   app.delete("/api/pee/memories/:id", (req, res) => {
-    const store = readStore();
+    const userId = req.authUser!.id;
+    const store = readUserStore(userId);
     store.memories = store.memories.filter((m) => m.id !== req.params.id);
-    writeStore(store);
+    writeUserStore(userId, store);
     res.json({ memories: store.memories });
   });
 
-  // Primary User Reference Identity Photo CRUD ("Mera photo yaad rakho, main Goutam hoon")
+  // Delete ONLY the logged-in user's personal memory, chat history, actions, photo, and custom rules
+  app.post("/api/pee/clear-memory", (req, res) => {
+    const userId = req.authUser!.id;
+    const store = readUserStore(userId);
+    store.memories = [];
+    store.messages = [];
+    store.actionLogs = [];
+    store.userPhoto = null;
+    store.customCricketRules = [];
+    pendingAnnouncementsByUser.delete(userId);
+    writeUserStore(userId, store);
+    res.json({
+      memories: [],
+      messages: [],
+      actionLogs: [],
+      userPhoto: null,
+      customCricketRules: [],
+    });
+  });
+
+  // Primary User Reference Identity Photo CRUD
   app.post("/api/pee/user-photo", (req, res) => {
-    const rawName = String(req.body?.name ?? "Goutam").trim().slice(0, 60) || "Goutam";
+    const userId = req.authUser!.id;
+    const fallbackName = req.authUser!.username || "User";
+    const rawName = String(req.body?.name ?? fallbackName).trim().slice(0, 60) || fallbackName;
     const rawImg = typeof req.body?.imageBase64 === "string" ? req.body.imageBase64.trim() : "";
     const cleanBase64 = rawImg.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, "");
     const rawMime = typeof req.body?.mimeType === "string" ? req.body.mimeType.trim() : "image/jpeg";
@@ -6202,7 +6304,7 @@ async function startServer() {
       return res.status(400).json({ error: "Please upload a valid photo under 2 MB." });
     }
 
-    const store = readStore();
+    const store = readUserStore(userId);
     store.userPhoto = {
       name: rawName,
       imageBase64: cleanBase64,
@@ -6210,20 +6312,21 @@ async function startServer() {
       updatedAt: new Date().toISOString(),
     };
     ensureUserPhotoIdentityMemory(store, rawName);
-    writeStore(store);
+    writeUserStore(userId, store);
     res.json({ userPhoto: store.userPhoto, memories: store.memories });
   });
 
-  app.delete("/api/pee/user-photo", (_req, res) => {
-    const store = readStore();
+  app.delete("/api/pee/user-photo", (req, res) => {
+    const userId = req.authUser!.id;
+    const store = readUserStore(userId);
     store.userPhoto = null;
-    writeStore(store);
+    writeUserStore(userId, store);
     res.json({ userPhoto: null, memories: store.memories });
   });
 
   // Cricket Rules & Regulations catalog + custom tournament rules upload
-  app.get("/api/pee/cricket-rules", (_req, res) => {
-    const store = readStore();
+  app.get("/api/pee/cricket-rules", (req, res) => {
+    const store = readUserStore(req.authUser!.id);
     res.json({
       officialRules: CRICKET_RULES_DATA,
       customCricketRules: store.customCricketRules || [],
@@ -6237,7 +6340,8 @@ async function startServer() {
     if (!title || !details) {
       return res.status(400).json({ error: "Rule title and details are required." });
     }
-    const store = readStore();
+    const userId = req.authUser!.id;
+    const store = readUserStore(userId);
     const rule: CustomCricketRule = {
       id: `cr-${crypto.randomUUID()}`,
       title,
@@ -6246,24 +6350,26 @@ async function startServer() {
       createdAt: new Date().toISOString(),
     };
     store.customCricketRules = [rule, ...(store.customCricketRules || [])].slice(0, 100);
-    writeStore(store);
+    writeUserStore(userId, store);
     res.json({ rule, customCricketRules: store.customCricketRules });
   });
 
   app.delete("/api/pee/cricket-rules/:id", (req, res) => {
-    const store = readStore();
+    const userId = req.authUser!.id;
+    const store = readUserStore(userId);
     store.customCricketRules = (store.customCricketRules || []).filter(
       (r) => r.id !== req.params.id
     );
-    writeStore(store);
+    writeUserStore(userId, store);
     res.json({ customCricketRules: store.customCricketRules });
   });
 
   // Clear conversation chat only (preserve memories)
-  app.post("/api/pee/reset-chat", (_req, res) => {
-    const store = readStore();
+  app.post("/api/pee/reset-chat", (req, res) => {
+    const userId = req.authUser!.id;
+    const store = readUserStore(userId);
     store.messages = [];
-    writeStore(store);
+    writeUserStore(userId, store);
     res.json({ messages: [] });
   });
 
@@ -6273,7 +6379,8 @@ async function startServer() {
     if (!appName) {
       return res.status(400).json({ error: "appName is required." });
     }
-    const store = readStore();
+    const userId = req.authUser!.id;
+    const store = readUserStore(userId);
     const resolvedAction = (actionType || "open_app") as PhoneAction["actionType"];
     const { packageName, uriScheme, steps } = buildAppUriAndPackage(
       String(appName),
@@ -6293,7 +6400,7 @@ async function startServer() {
     };
     store.actionLogs.unshift(action);
     store.actionLogs = store.actionLogs.slice(0, 30);
-    writeStore(store);
+    writeUserStore(userId, store);
     res.json({ action, actionLogs: store.actionLogs });
   });
 

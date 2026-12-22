@@ -8,16 +8,9 @@ import { PhoneAppsHub } from "./components/PhoneAppsHub";
 import { SettingsView } from "./components/SettingsView";
 import { AndroidSetupGuide } from "./components/AndroidSetupGuide";
 import { QrScannerModal } from "./components/QrScannerModal";
-import { ApiKeyGate } from "./components/ApiKeyGate";
 import { ServerWakeScreen, type ServerWakeState } from "./components/ServerWakeScreen";
+import { AuthScreen, type AuthUser } from "./components/AuthScreen";
 import { HUD_PALETTE_META, resolveHudPalettePhase } from "./utils/hudTheme";
-import {
-  clearStoredGeminiApiKey,
-  getGeminiAuthHeaders,
-  getStoredGeminiApiKey,
-  isKeyOrQuotaMessage,
-  setStoredGeminiApiKey,
-} from "./utils/apiKey";
 import {
   hasHumanSpeech,
   isSilentMicSupported,
@@ -58,10 +51,23 @@ declare global {
   }
 }
 
-const STATE_CACHE_KEY = "pi_cached_state_v1";
+const LEGACY_STATE_CACHE_KEY = "pi_cached_state_v1";
+const LEGACY_GEMINI_KEY_STORAGE = "pi_gemini_api_key_v1";
 const HEALTH_RETRY_MS = 3000;
 const HEALTH_TIMEOUT_MS = 120000;
 const HEALTH_REQUEST_TIMEOUT_MS = 5000;
+
+function isServerKeyOrQuotaMessage(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("update it in settings") ||
+    lower.includes("gemini api key is missing") ||
+    lower.includes("gemini api key is invalid") ||
+    lower.includes("this key is not working") ||
+    lower.includes("free limit for today is over") ||
+    lower.includes("please log in to continue")
+  );
+}
 
 function detectSlowNetwork(): boolean {
   if (typeof navigator === "undefined" || !navigator.connection) return false;
@@ -98,6 +104,13 @@ export default function App() {
     typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "waking"
   );
   const [healthRetryCycle, setHealthRetryCycle] = useState(0);
+  const [authReady, setAuthReady] = useState(false);
+  const [authBootstrap, setAuthBootstrap] = useState<{
+    hasUsers: boolean;
+    legacyMemoryAvailable: boolean;
+  }>({ hasUsers: false, legacyMemoryAvailable: false });
+  const [authToken, setAuthToken] = useState<string>("");
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>("assistant");
   const [isOn, setIsOn] = useState(false);
   const [status, setStatus] = useState<PeeStatus>("off");
@@ -148,7 +161,6 @@ export default function App() {
   } | null>(null);
   const [attachedWebpageUrl, setAttachedWebpageUrl] = useState<string | null>(null);
   const [userPhoto, setUserPhoto] = useState<UserIdentityPhoto | null>(null);
-  const [apiKey, setApiKey] = useState<string>(() => getStoredGeminiApiKey());
 
   const isLowPowerActive =
     settings.lowPowerMode === "on" ||
@@ -161,7 +173,7 @@ export default function App() {
   const alwaysOnMicEnabled = settings.alwaysOnMic ?? true;
 
   const isOnRef = useRef(false);
-  const apiKeyRef = useRef(apiKey);
+  const authTokenRef = useRef(authToken);
   const micOpenRef = useRef(false);
   const isSlowNetworkRef = useRef(isSlowNetwork);
   const statusRef = useRef<PeeStatus>("off");
@@ -211,8 +223,8 @@ export default function App() {
   }, [isOn]);
 
   useEffect(() => {
-    apiKeyRef.current = apiKey;
-  }, [apiKey]);
+    authTokenRef.current = authToken;
+  }, [authToken]);
 
   useEffect(() => {
     micOpenRef.current = isMicOpen;
@@ -388,64 +400,122 @@ export default function App() {
     };
   }, [healthRetryCycle, serverStatus]);
 
-  // Instant local cache hydration on mount (critical for slow connections)
+  // Scrub any legacy shared browser caches or stored API keys on startup
   useEffect(() => {
     try {
-      const cachedRaw = window.localStorage.getItem(STATE_CACHE_KEY);
-      if (cachedRaw) {
-        const cached = JSON.parse(cachedRaw) as Partial<PeeStateResponse>;
-        if (Array.isArray(cached.memories)) setMemories(cached.memories);
-        if (Array.isArray(cached.customCricketRules)) {
-          setCustomCricketRules(cached.customCricketRules);
-        }
-        if (Array.isArray(cached.messages)) setMessages(cached.messages);
-        if (cached.settings) setSettings(cached.settings);
-        if (cached.userPhoto !== undefined) setUserPhoto(cached.userPhoto ?? null);
-      }
+      window.localStorage.removeItem(LEGACY_STATE_CACHE_KEY);
+      window.localStorage.removeItem(LEGACY_GEMINI_KEY_STORAGE);
     } catch {
       // ignore storage errors
     }
   }, []);
 
-  // Backend sync once server health check reports ready
+  const clearLocalSessionState = useCallback(() => {
+    authTokenRef.current = "";
+    setAuthToken("");
+    setAuthUser(null);
+    setMemories([]);
+    setMessages([]);
+    setStreamingMessage(null);
+    setActionLogs([]);
+    setCustomCricketRules([]);
+    setUserPhoto(null);
+    setUploadedScreen(null);
+    setAttachedDocument(null);
+    setAttachedWebpageUrl(null);
+    setActiveTab("assistant");
+    setIsOn(false);
+    isOnRef.current = false;
+    setIsMicOpen(false);
+    micOpenRef.current = false;
+    setErrorMsg(null);
+    updateStatus("off");
+    try {
+      window.localStorage.removeItem(LEGACY_STATE_CACHE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }, [updateStatus]);
+
+  const authFetch = useCallback(
+    async (url: string, init: RequestInit = {}) => {
+      const token = authTokenRef.current;
+      const headers = new Headers(init.headers);
+      if (token) {
+        headers.set("Authorization", `Bearer ${token}`);
+      }
+      const res = await fetch(url, { ...init, headers });
+      if (res.status === 401 && url.startsWith("/api/pee/")) {
+        const body = (await res.clone().json().catch(() => null)) as { error?: string } | null;
+        if (body?.error === "Please log in to continue.") {
+          clearLocalSessionState();
+        }
+      }
+      return res;
+    },
+    [clearLocalSessionState]
+  );
+
+  // Load public auth bootstrap status (whether legacy memory can be claimed by the first account)
+  const refreshAuthStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/auth/status", { cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          hasUsers?: boolean;
+          legacyMemoryAvailable?: boolean;
+        };
+        setAuthBootstrap({
+          hasUsers: Boolean(data.hasUsers),
+          legacyMemoryAvailable: Boolean(data.legacyMemoryAvailable),
+        });
+      }
+    } catch {
+      // ignore transient network error
+    } finally {
+      setAuthReady(true);
+    }
+  }, []);
+
   useEffect(() => {
     if (serverStatus !== "ready") return;
+    void refreshAuthStatus();
+  }, [refreshAuthStatus, serverStatus]);
 
-    fetch("/api/pee/state", {
-      headers: getGeminiAuthHeaders(apiKeyRef.current),
-    })
-      .then((res) => res.json())
+  // Backend sync strictly after user logs in with a verified session token
+  useEffect(() => {
+    if (serverStatus !== "ready" || !authToken || !authUser) return;
+
+    let cancelled = false;
+    authFetch("/api/pee/state", { cache: "no-store" })
+      .then((res) => {
+        if (!res.ok) throw new Error("Failed to load state");
+        return res.json();
+      })
       .then((data: PeeStateResponse) => {
-        if (Array.isArray(data.memories)) setMemories(data.memories);
-        if (Array.isArray(data.customCricketRules)) setCustomCricketRules(data.customCricketRules);
-        if (Array.isArray(data.messages)) setMessages(data.messages);
-        if (Array.isArray(data.actionLogs)) setActionLogs(data.actionLogs);
+        if (cancelled) return;
+        setMemories(Array.isArray(data.memories) ? data.memories : []);
+        setCustomCricketRules(Array.isArray(data.customCricketRules) ? data.customCricketRules : []);
+        setMessages(Array.isArray(data.messages) ? data.messages : []);
+        setActionLogs(Array.isArray(data.actionLogs) ? data.actionLogs : []);
         if (data.settings) setSettings(data.settings);
-        if (data.userPhoto !== undefined) setUserPhoto(data.userPhoto ?? null);
+        setUserPhoto(data.userPhoto ?? null);
         setElevenLabsAvailable(Boolean(data.elevenLabsAvailable));
         if (data.ttsStatus) {
           setActiveTtsEngine(data.ttsStatus.ttsMode);
           ttsNextRetryAtRef.current = data.ttsStatus.nextRetryAt ?? null;
         }
-        try {
-          window.localStorage.setItem(
-            STATE_CACHE_KEY,
-            JSON.stringify({
-              memories: data.memories,
-              customCricketRules: data.customCricketRules,
-              messages: (data.messages || []).slice(-40),
-              settings: data.settings,
-              userPhoto: data.userPhoto ?? null,
-            })
-          );
-        } catch {
-          // ignore storage quota errors
-        }
       })
       .catch(() => {
-        setErrorMsg("Could not connect to P.I backend.");
+        if (!cancelled) {
+          setErrorMsg("Could not connect to P.I backend.");
+        }
       });
-  }, [serverStatus]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authFetch, authToken, authUser, serverStatus]);
 
   const audioUrlRef = useRef<string | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -1146,11 +1216,10 @@ export default function App() {
 
       try {
         if (!base64 && options?.allowFetch) {
-          const res = await fetch("/api/pee/speak", {
+          const res = await authFetch("/api/pee/speak", {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
-              ...getGeminiAuthHeaders(apiKeyRef.current),
             },
             body: JSON.stringify({
               text,
@@ -1332,18 +1401,18 @@ export default function App() {
   );
 
   const preloadVoiceCues = useCallback(async (forceRefresh = false) => {
-    if (!apiKeyRef.current) return;
+    if (!authTokenRef.current) return;
     if (cuesPreloadedRef.current && !forceRefresh) return;
     cuesPreloadedRef.current = true;
     try {
-      const res = await fetch("/api/pee/cues", {
-        headers: getGeminiAuthHeaders(apiKeyRef.current),
-      });
+      const res = await authFetch("/api/pee/cues");
       if (!res.ok) {
         cuesPreloadedRef.current = false;
-        if (res.status === 401) {
+        if (res.status === 400 || res.status === 401) {
           const errData = (await res.json().catch(() => ({}))) as { error?: string };
-          if (errData.error) setErrorMsg(errData.error);
+          if (errData.error && errData.error !== "Please log in to continue.") {
+            setErrorMsg(errData.error);
+          }
         }
         return;
       }
@@ -1370,26 +1439,24 @@ export default function App() {
     } catch {
       cuesPreloadedRef.current = false;
     }
-  }, []);
+  }, [authFetch]);
 
   useEffect(() => {
-    if (serverStatus !== "ready" || !apiKey) return;
+    if (serverStatus !== "ready" || !authToken || !authUser) return;
     cueAudioCacheRef.current = {};
     cuesPreloadedRef.current = false;
     void preloadVoiceCues(true);
-  }, [apiKey, preloadVoiceCues, serverStatus, settings.language, settings.ttsProvider, settings.voiceName]);
+  }, [authToken, authUser, preloadVoiceCues, serverStatus, settings.language, settings.ttsProvider, settings.voiceName]);
 
   // Automatically probe and switch back to Gemini TTS (Fenrir) as soon as quota recovers
   useEffect(() => {
-    if (!apiKey || activeTtsEngine !== "device_tts" || settings.ttsProvider === "elevenlabs") {
+    if (!authToken || !authUser || activeTtsEngine !== "device_tts" || settings.ttsProvider === "elevenlabs") {
       return;
     }
     let cancelled = false;
     const probeRecovery = async () => {
       try {
-        const res = await fetch("/api/pee/tts-status?probe=1", {
-          headers: getGeminiAuthHeaders(apiKeyRef.current),
-        });
+        const res = await authFetch("/api/pee/tts-status?probe=1");
         if (!res.ok || cancelled) return;
         const data = (await res.json()) as {
           ttsMode?: "gemini" | "elevenlabs" | "device_tts";
@@ -1431,7 +1498,7 @@ export default function App() {
       window.clearTimeout(firstTimer);
       window.clearInterval(intervalId);
     };
-  }, [activeTtsEngine, apiKey, preloadVoiceCues, settings.ttsProvider]);
+  }, [activeTtsEngine, authFetch, authToken, authUser, preloadVoiceCues, settings.ttsProvider]);
 
   const playInstantCue = useCallback(
     async (cueKey: CueKey) => {
@@ -1597,7 +1664,7 @@ export default function App() {
       setErrorMsg(null);
       try {
         const { base64, mimeType } = await resizeImageFileToBase64(file, 512, 0.82);
-        const res = await fetch("/api/pee/user-photo", {
+        const res = await authFetch("/api/pee/user-photo", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -1630,7 +1697,7 @@ export default function App() {
 
   const handleDeleteUserPhoto = useCallback(async () => {
     setErrorMsg(null);
-    const res = await fetch("/api/pee/user-photo", { method: "DELETE" });
+    const res = await authFetch("/api/pee/user-photo", { method: "DELETE" });
     if (res.ok) {
       const data = (await res.json()) as {
         userPhoto?: UserIdentityPhoto | null;
@@ -1965,11 +2032,10 @@ export default function App() {
         const timezone =
           Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
         const screenFrame = captureCurrentScreenFrame();
-        const res = await fetch("/api/pee/chat", {
+        const res = await authFetch("/api/pee/chat", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            ...getGeminiAuthHeaders(apiKeyRef.current),
           },
           signal: abortController.signal,
           body: JSON.stringify({
@@ -2097,18 +2163,18 @@ export default function App() {
         if (
           isOnRef.current &&
           !isPausedRef.current &&
-          !isKeyOrQuotaMessage(msg) &&
+          !isServerKeyOrQuotaMessage(msg) &&
           Date.now() - lastBusyCueAtRef.current > 60_000
         ) {
           lastBusyCueAtRef.current = Date.now();
-          const spoken = await speakWithBrowserFallback("Goutam, abhi Gemini chat server par load hai, thodi der baad try karo.");
+          const spoken = await speakWithBrowserFallback("Abhi Gemini chat server par load hai, thodi der baad try karo.");
           if (!spoken) {
             updateStatus(micOpenRef.current ? "listening" : "idle");
             resumeUnlimitedListeningRef.current();
           }
         } else {
           updateStatus(isOnRef.current ? (micOpenRef.current ? "listening" : "idle") : "off");
-          if (isOnRef.current && !isKeyOrQuotaMessage(msg)) {
+          if (isOnRef.current && !isServerKeyOrQuotaMessage(msg)) {
             resumeUnlimitedListeningRef.current();
           }
         }
@@ -2157,11 +2223,10 @@ export default function App() {
       try {
         const timezone =
           Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
-        const res = await fetch("/api/pee/qr-scan", {
+        const res = await authFetch("/api/pee/qr-scan", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            ...getGeminiAuthHeaders(apiKeyRef.current),
           },
           signal: abortController.signal,
           body: JSON.stringify({ qrText, timezone, stream: true }),
@@ -2279,11 +2344,10 @@ export default function App() {
       updateStatus("thinking");
 
       try {
-        const res = await fetch("/api/pee/incoming-message", {
+        const res = await authFetch("/api/pee/incoming-message", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            ...getGeminiAuthHeaders(apiKeyRef.current),
           },
           body: JSON.stringify({ ...payload, fromBrowser: true }),
         });
@@ -2324,11 +2388,10 @@ export default function App() {
       try {
         const timezone =
           Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
-        const res = await fetch("/api/pee/battery-alert", {
+        const res = await authFetch("/api/pee/battery-alert", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            ...getGeminiAuthHeaders(apiKeyRef.current),
           },
           body: JSON.stringify({
             level: levelOverride ?? batteryLevel ?? 14,
@@ -2414,7 +2477,7 @@ export default function App() {
     let cancelled = false;
     const poll = async () => {
       try {
-        const res = await fetch("/api/pee/notifications/pending");
+        const res = await authFetch("/api/pee/notifications/pending");
         if (!res.ok || cancelled) return;
         const data = (await res.json()) as {
           items?: Array<{
@@ -2492,11 +2555,10 @@ export default function App() {
           const startedAt = Date.now();
           let res: Response | null = null;
           try {
-            res = await fetch("/api/pee/wake-check", {
+            res = await authFetch("/api/pee/wake-check", {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
-                ...getGeminiAuthHeaders(apiKeyRef.current),
               },
               signal: wakeController.signal,
               body: JSON.stringify({ audioBase64: base64, mimeType: "audio/wav" }),
@@ -2586,11 +2648,10 @@ export default function App() {
 
           let res: Response;
           try {
-            res = await fetch("/api/pee/voice-chat", {
+            res = await authFetch("/api/pee/voice-chat", {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
-                ...getGeminiAuthHeaders(apiKeyRef.current),
               },
               signal: abortController.signal,
               body: JSON.stringify({
@@ -2733,11 +2794,10 @@ export default function App() {
         }
 
         // Attached doc/webpage uses transcribe -> handleSendMessage
-        const res = await fetch("/api/pee/transcribe", {
+        const res = await authFetch("/api/pee/transcribe", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            ...getGeminiAuthHeaders(apiKeyRef.current),
           },
           body: JSON.stringify({ audioBase64: base64, mimeType: "audio/wav" }),
         });
@@ -2769,18 +2829,18 @@ export default function App() {
         if (
           isOnRef.current &&
           !isPausedRef.current &&
-          !isKeyOrQuotaMessage(msg) &&
+          !isServerKeyOrQuotaMessage(msg) &&
           Date.now() - lastBusyCueAtRef.current > 60_000
         ) {
           lastBusyCueAtRef.current = Date.now();
-          const spoken = await speakWithBrowserFallback("Goutam, abhi Gemini chat server par load hai, thodi der baad try karo.");
+          const spoken = await speakWithBrowserFallback("Abhi Gemini chat server par load hai, thodi der baad try karo.");
           if (!spoken) {
             updateStatus(micOpenRef.current ? "listening" : "idle");
             resumeUnlimitedListeningRef.current();
           }
         } else {
           updateStatus(isOnRef.current ? (micOpenRef.current ? "listening" : "idle") : "off");
-          if (isOnRef.current && !isKeyOrQuotaMessage(msg)) {
+          if (isOnRef.current && !isServerKeyOrQuotaMessage(msg)) {
             resumeUnlimitedListeningRef.current();
           }
         }
@@ -3117,7 +3177,7 @@ export default function App() {
 
   const handleUpdateSettings = useCallback(async (patch: Partial<PeeSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
-    const res = await fetch("/api/pee/settings", {
+    const res = await authFetch("/api/pee/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
@@ -3126,11 +3186,11 @@ export default function App() {
       const data = await res.json();
       if (data.settings) setSettings(data.settings);
     }
-  }, []);
+  }, [authFetch]);
 
   const handleAddMemory = useCallback(
     async (fact: string, category: MemoryItem["category"] | "auto") => {
-      const res = await fetch("/api/pee/memories", {
+      const res = await authFetch("/api/pee/memories", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ fact, category }),
@@ -3140,16 +3200,16 @@ export default function App() {
         if (Array.isArray(data.memories)) setMemories(data.memories);
       }
     },
-    []
+    [authFetch]
   );
 
   const handleDeleteMemory = useCallback(async (id: string) => {
-    const res = await fetch(`/api/pee/memories/${id}`, { method: "DELETE" });
+    const res = await authFetch(`/api/pee/memories/${id}`, { method: "DELETE" });
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data.memories)) setMemories(data.memories);
     }
-  }, []);
+  }, [authFetch]);
 
   const handleTriggerApp = useCallback(
     async (payload: {
@@ -3159,7 +3219,7 @@ export default function App() {
       messageText?: string;
       summary: string;
     }) => {
-      const res = await fetch("/api/pee/apps/dispatch", {
+      const res = await authFetch("/api/pee/apps/dispatch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -3169,19 +3229,19 @@ export default function App() {
         if (Array.isArray(data.actionLogs)) setActionLogs(data.actionLogs);
       }
     },
-    []
+    [authFetch]
   );
 
   const handleResetChat = useCallback(async () => {
-    const res = await fetch("/api/pee/reset-chat", { method: "POST" });
+    const res = await authFetch("/api/pee/reset-chat", { method: "POST" });
     if (res.ok) {
       setMessages([]);
     }
-  }, []);
+  }, [authFetch]);
 
   const handleAddCustomCricketRule = useCallback(
     async (payload: { title: string; category: string; details: string }) => {
-      const res = await fetch("/api/pee/cricket-rules", {
+      const res = await authFetch("/api/pee/cricket-rules", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -3193,33 +3253,90 @@ export default function App() {
         }
       }
     },
-    []
+    [authFetch]
   );
 
   const handleDeleteCustomCricketRule = useCallback(async (id: string) => {
-    const res = await fetch(`/api/pee/cricket-rules/${id}`, { method: "DELETE" });
+    const res = await authFetch(`/api/pee/cricket-rules/${id}`, { method: "DELETE" });
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data.customCricketRules)) {
         setCustomCricketRules(data.customCricketRules);
       }
     }
-  }, []);
+  }, [authFetch]);
 
-  const handleSaveApiKey = useCallback((nextKey: string) => {
-    const trimmed = nextKey.trim();
-    if (!trimmed) return;
-    setStoredGeminiApiKey(trimmed);
-    apiKeyRef.current = trimmed;
-    setApiKey(trimmed);
-    setErrorMsg(null);
-    cueAudioCacheRef.current = {};
-    cuesPreloadedRef.current = false;
-    ttsNextRetryAtRef.current = null;
-    setActiveTtsEngine("gemini");
-  }, []);
+  const handleUpdateApiKey = useCallback(
+    async (nextKey: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await authFetch("/api/auth/api-key", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ apiKey: nextKey }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          user?: AuthUser;
+          error?: string;
+        };
+        if (!res.ok || !data.user) {
+          return { ok: false, error: data.error || "Could not update API key." };
+        }
+        setAuthUser(data.user);
+        setErrorMsg(null);
+        cueAudioCacheRef.current = {};
+        cuesPreloadedRef.current = false;
+        ttsNextRetryAtRef.current = null;
+        setActiveTtsEngine("gemini");
+        void preloadVoiceCues(true);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: "Could not reach the server. Please try again." };
+      }
+    },
+    [authFetch, preloadVoiceCues]
+  );
 
-  const handleDeleteApiKey = useCallback(() => {
+  const handleClearMemory = useCallback(async () => {
+    const res = await authFetch("/api/pee/clear-memory", { method: "POST" });
+    if (res.ok) {
+      setMemories([]);
+      setMessages([]);
+      setStreamingMessage(null);
+      setActionLogs([]);
+      setUserPhoto(null);
+      setCustomCricketRules([]);
+      showHeardHint("Your personal memory has been cleared.", 3500);
+    } else {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      setErrorMsg(errData.error || "Could not clear your memory.");
+    }
+  }, [authFetch, showHeardHint]);
+
+  const handleAuthenticated = useCallback(
+    (payload: { token: string; user: AuthUser; claimedLegacyMemory?: boolean }) => {
+      setMemories([]);
+      setMessages([]);
+      setStreamingMessage(null);
+      setActionLogs([]);
+      setCustomCricketRules([]);
+      setUserPhoto(null);
+      setErrorMsg(null);
+      cueAudioCacheRef.current = {};
+      cuesPreloadedRef.current = false;
+      ttsNextRetryAtRef.current = null;
+      authTokenRef.current = payload.token;
+      setAuthToken(payload.token);
+      setAuthUser(payload.user);
+      setAuthBootstrap({ hasUsers: true, legacyMemoryAvailable: false });
+      if (payload.claimedLegacyMemory) {
+        showHeardHint("Your existing saved memory has been moved to your private account.", 5000);
+      }
+    },
+    [showHeardHint]
+  );
+
+  const handleLogout = useCallback(async () => {
+    const token = authTokenRef.current;
     if (streamAbortRef.current) {
       streamAbortRef.current.abort();
       streamAbortRef.current = null;
@@ -3227,19 +3344,18 @@ export default function App() {
     stopListening();
     stopSpeechOutput();
     clearStreamingDraft();
-    setIsOn(false);
-    isOnRef.current = false;
-    setIsMicOpen(false);
-    micOpenRef.current = false;
-    updateStatus("off");
-    clearStoredGeminiApiKey();
-    apiKeyRef.current = "";
-    setApiKey("");
-    setErrorMsg(null);
     cueAudioCacheRef.current = {};
     cuesPreloadedRef.current = false;
     ttsNextRetryAtRef.current = null;
-  }, [clearStreamingDraft, stopListening, stopSpeechOutput, updateStatus]);
+    if (token) {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
+    clearLocalSessionState();
+    void refreshAuthStatus();
+  }, [clearLocalSessionState, clearStreamingDraft, refreshAuthStatus, stopListening, stopSpeechOutput]);
 
   if (serverStatus !== "ready") {
     return (
@@ -3250,8 +3366,22 @@ export default function App() {
     );
   }
 
-  if (!apiKey) {
-    return <ApiKeyGate onSaveKey={handleSaveApiKey} />;
+  if (!authToken || !authUser) {
+    if (!authReady) {
+      return (
+        <ServerWakeScreen
+          state="waking"
+          onRetry={() => void refreshAuthStatus()}
+        />
+      );
+    }
+    return (
+      <AuthScreen
+        legacyMemoryAvailable={authBootstrap.legacyMemoryAvailable}
+        hasUsers={authBootstrap.hasUsers}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
   }
 
   return (
@@ -3406,9 +3536,12 @@ export default function App() {
             onUpdateSettings={handleUpdateSettings}
             onAnnounceIncomingMessage={handleAnnounceIncomingMessage}
             onTestLowBatteryAlert={() => handleTriggerLowBatteryAlert(14)}
-            apiKey={apiKey}
-            onChangeApiKey={handleSaveApiKey}
-            onDeleteApiKey={handleDeleteApiKey}
+            username={authUser.username}
+            hasApiKey={authUser.hasApiKey}
+            maskedApiKey={authUser.maskedApiKey}
+            onUpdateApiKey={handleUpdateApiKey}
+            onClearMemory={handleClearMemory}
+            onLogout={handleLogout}
           />
         )}
 
