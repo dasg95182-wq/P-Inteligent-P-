@@ -248,7 +248,7 @@ export function QrScannerModal({ isOpen, onClose, onDecoded }: QrScannerModalPro
             </div>
             <div>
               <h2 className="font-display text-base font-semibold text-white">
-                QR Scanner · P.I
+                QR Scanner · Philos
               </h2>
               <p className="text-xs text-slate-300/80">
                 Point camera or upload a QR image — P will read & respond

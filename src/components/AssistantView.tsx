@@ -309,12 +309,12 @@ export function AssistantView({
           {messages.length === 0 && !streamingMessage ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center py-12 px-4">
               <img
-                src="/assets/aistudio/file_000000005c3c8211b29a482b44fe5cc5_9bf867b7.png"
-                alt="P.I Logo"
-                className="w-16 h-16 rounded-full object-cover ring-1 ring-emerald-500/40 mb-4"
+                src="/assets/aistudio/file_00000000aee88208983f1987ed72d2d0_a0d1ed67.png"
+                alt="Philos Logo"
+                className="w-20 h-20 rounded-2xl object-cover ring-1 ring-white/15 mb-4"
               />
               <h1 className="font-display text-2xl font-semibold text-white tracking-tight">
-                Ask P.I.
+                Ask Philos
               </h1>
             </div>
           ) : (
@@ -350,7 +350,7 @@ export function AssistantView({
           )}
 
           {status === "thinking" && !streamingMessage && (
-            <p className="text-xs text-emerald-400 py-2">P.I is thinking...</p>
+            <p className="text-xs text-emerald-400 py-2">Philos is thinking...</p>
           )}
 
           <div ref={endRef} />
@@ -600,7 +600,7 @@ export function AssistantView({
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder="Ask P.I."
+              placeholder="Ask Philos"
               className="flex-1 min-w-0 min-h-[40px] bg-transparent px-2 text-sm sm:text-[15px] text-white placeholder:text-zinc-500 focus:outline-none"
             />
 

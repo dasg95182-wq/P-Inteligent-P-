@@ -104,10 +104,10 @@ export function CricketRulesHub({
 
   const headingSubtitle =
     viewLang === "hi"
-      ? "यहाँ क्रिकेट का हर बड़ा नियम, आउट होने के 10 तरीके, वाइड/नो-बॉल/फ्री-हिट, पावरप्ले, DRS, सुपर ओवर और DLS नियम अपलोड हैं — पढ़ने, सुनने या P.I से पूछने के लिए।"
+      ? "यहाँ क्रिकेट का हर बड़ा नियम, आउट होने के 10 तरीके, वाइड/नो-बॉल/फ्री-हिट, पावरप्ले, DRS, सुपर ओवर और DLS नियम अपलोड हैं — पढ़ने, सुनने या Philos से पूछने के लिए।"
       : viewLang === "or"
       ? "ଏଠାରେ କ୍ରିକେଟ୍‌ର ପ୍ରତ୍ୟେକ ନିୟମ, ଆଉଟ୍ ହେବାର ୧୦ଟି ଉପାୟ, ୱାଇଡ୍/ନୋ-ବଲ୍, ପାୱାରପ୍ଲେ, DRS ଓ DLS ନିୟମ ଅପଲୋଡ୍ ହୋଇଛି।"
-      : "Every official ICC & MCC Law of Cricket uploaded for quick reference — search, listen with P.I's voice, ask follow-ups, or upload your own tournament rules.";
+      : "Every official ICC & MCC Law of Cricket uploaded for quick reference — search, listen with Philos's voice, ask follow-ups, or upload your own tournament rules.";
 
   return (
     <div className="space-y-6">
@@ -210,8 +210,8 @@ export function CricketRulesHub({
             required
             placeholder={
               viewLang === "hi"
-                ? "नियम की पूरी जानकारी लिखें ताकि P.I इसे हमेशा याद रखे..."
-                : "Write full rule details so P.I remembers and answers with it..."
+                ? "नियम की पूरी जानकारी लिखें ताकि Philos इसे हमेशा याद रखे..."
+                : "Write full rule details so Philos remembers and answers with it..."
             }
             className="w-full px-3.5 py-2.5 rounded-2xl liquid-input text-sm text-white placeholder:text-slate-400 focus:outline-none focus:border-[var(--hud-accent-text)]"
           />
@@ -339,7 +339,7 @@ export function CricketRulesHub({
                     className="min-h-[36px] px-3 py-1 rounded-xl liquid-glass-btn text-xs text-slate-100 inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Ask P.I</span>
+                    <span>Ask Philos</span>
                   </button>
                 </div>
               </div>
@@ -426,10 +426,10 @@ export function CricketRulesHub({
                   <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
                   <span>
                     {viewLang === "hi"
-                      ? "P.I से विस्तार से पूछें"
+                      ? "Philos से विस्तार से पूछें"
                       : viewLang === "or"
-                      ? "P.I କୁ ପଚାରନ୍ତୁ"
-                      : "Ask P.I for Example"}
+                      ? "Philos କୁ ପଚାରନ୍ତୁ"
+                      : "Ask Philos for Example"}
                   </span>
                 </button>
               </div>
@@ -440,7 +440,7 @@ export function CricketRulesHub({
 
       {filteredRules.length === 0 && filteredCustomRules.length === 0 && (
         <div className="p-8 rounded-[24px] liquid-glass text-center text-sm text-slate-300">
-          No matching cricket rule found. Clear search or ask P.I directly in the Assistant tab.
+          No matching cricket rule found. Clear search or ask Philos directly in the chat.
         </div>
       )}
     </div>

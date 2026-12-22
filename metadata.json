@@ -1,6 +1,6 @@
 {
-  "name": "Pee — Personal AI Assistant",
-  "description": "Personal voice-first AI buddy for Goutam with male voice, persistent memory, playful banter, and Android phone control.",
+  "name": "Philos",
+  "description": "Philos — personal voice-first AI buddy for Goutam with male voice, persistent memory, playful banter, and Android phone control.",
   "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

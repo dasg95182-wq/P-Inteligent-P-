@@ -405,7 +405,7 @@ export function SettingsView({
             <div>
               <p className="text-sm font-medium text-white">Language</p>
               <p className="text-xs text-slate-300/80">
-                P.I's spoken & chat language
+                Philos&apos;s spoken &amp; chat language
               </p>
             </div>
             <div className="flex items-center gap-1 p-1 rounded-2xl liquid-glass-subtle shrink-0">

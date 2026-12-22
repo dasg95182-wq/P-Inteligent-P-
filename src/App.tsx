@@ -491,7 +491,7 @@ export default function App() {
       })
       .catch(() => {
         if (!cancelled) {
-          setErrorMsg("Could not connect to P.I backend.");
+          setErrorMsg("Could not connect to Philos backend.");
         }
       });
 
@@ -1343,7 +1343,7 @@ export default function App() {
               activePlaybackResolversRef.current.delete(finishElementPlayback);
               reject(
                 new Error(
-                  "Tap Play voice on P.I's message to hear the male voice."
+                  "Tap Play voice on Philos's message to hear the male voice."
                 )
               );
             });
@@ -1360,7 +1360,7 @@ export default function App() {
           const msg =
             err instanceof Error
               ? err.message
-              : "Could not play P.I's voice right now.";
+              : "Could not play Philos's voice right now.";
           setErrorMsg(msg);
           if (isOnRef.current && !isPausedRef.current) {
             updateStatus(micOpenRef.current ? "listening" : "idle");
@@ -1792,7 +1792,7 @@ export default function App() {
 
         ctx.fillStyle = palette.textAccentHex;
         ctx.font = "600 26px sans-serif";
-        ctx.fillText("P.I — PERSONAL INTELLIGENCE · GOUTAM'S SCREEN VIEW", 56, 86);
+        ctx.fillText("PHILOS · GOUTAM'S SCREEN VIEW", 56, 86);
 
         ctx.fillStyle = "#FFFFFF";
         ctx.font = "700 84px monospace";
@@ -2026,7 +2026,7 @@ export default function App() {
         });
         if (!res.ok) {
           const errData = (await res.json()) as { error?: string };
-          throw new Error(errData.error || "P.I could not reply right now.");
+          throw new Error(errData.error || "Philos could not reply right now.");
         }
 
         if (uploadedScreen) {
@@ -2054,7 +2054,7 @@ export default function App() {
           },
           onEvent: async (ev) => {
             if (ev.type === "error") {
-              throw new Error(String(ev.error || "P.I could not reply right now."));
+              throw new Error(String(ev.error || "Philos could not reply right now."));
             }
             if (ev.type === "reply_start") {
               const userMessage = ev.userMessage as ChatMessage;
@@ -2131,7 +2131,7 @@ export default function App() {
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
         }
-        const msg = err instanceof Error ? err.message : "Failed to reach P.I.";
+        const msg = err instanceof Error ? err.message : "Failed to reach Philos.";
         setErrorMsg(msg);
         if (
           isOnRef.current &&
@@ -2592,7 +2592,7 @@ export default function App() {
             },
             onEvent: async (ev) => {
               if (ev.type === "error") {
-                throw new Error(String(ev.error || "P.I could not reply right now."));
+                throw new Error(String(ev.error || "Philos could not reply right now."));
               }
               if (ev.type === "no_speech") {
                 abortedOrIgnored = true;
@@ -2936,7 +2936,7 @@ export default function App() {
 
     if ("mediaSession" in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: "P.I (Personal Intelligence) Active",
+        title: "Philos Active",
         artist: "For Goutam · Male Voice",
         album: "Background Voice Mode",
       });

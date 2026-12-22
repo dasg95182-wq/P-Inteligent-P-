@@ -121,13 +121,13 @@ export function AuthScreen({
       <div className="relative z-10 w-full max-w-md rounded-[28px] liquid-glass p-6 sm:p-8 space-y-6">
         <div className="flex flex-col items-center text-center space-y-3">
           <img
-            src="/assets/aistudio/file_000000005c3c8211b29a482b44fe5cc5_9bf867b7.png"
-            alt="P.I Logo"
-            className="w-16 h-16 rounded-full object-cover ring-2 ring-emerald-400/40 shadow-lg"
+            src="/assets/aistudio/file_00000000aee88208983f1987ed72d2d0_a0d1ed67.png"
+            alt="Philos Logo"
+            className="w-16 h-16 rounded-2xl object-cover ring-1 ring-white/20 shadow-lg"
           />
           <div>
             <h1 className="font-display text-2xl font-semibold text-white">
-              P.I — Private Account
+              Philos — Private Account
             </h1>
             <p className="mt-1 text-sm text-slate-300/85">
               Every user has private memory and uses their own Gemini key.
@@ -181,7 +181,7 @@ export function AuthScreen({
             <p className="text-xs text-emerald-200 leading-relaxed flex items-start gap-2">
               <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-emerald-300" />
               <span>
-                Create your own username and password first to attach your existing saved P.I memory to your private account. Every new user after you starts with completely empty memory.
+                Create your own username and password first to attach your existing saved Philos memory to your private account. Every new user after you starts with completely empty memory.
               </span>
             </p>
             <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">

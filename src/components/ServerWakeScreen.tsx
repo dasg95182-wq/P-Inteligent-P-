@@ -35,28 +35,28 @@ export function ServerWakeScreen({ state, onRetry }: ServerWakeScreenProps) {
           />
           <div
             aria-hidden="true"
-            className={`relative rounded-full p-1 ${
+            className={`relative rounded-[26%] p-1 ${
               isWaking
                 ? "bg-gradient-to-tr from-emerald-400/50 via-teal-300/40 to-sky-400/50 animate-orb-breathe"
                 : "bg-white/10"
             }`}
           >
             <img
-              src="/assets/aistudio/file_000000005c3c8211b29a482b44fe5cc5_9bf867b7.png"
-              alt="P.I Logo"
-              className="w-20 h-20 rounded-full object-cover ring-1 ring-white/20 shadow-lg"
+              src="/assets/aistudio/file_00000000aee88208983f1987ed72d2d0_a0d1ed67.png"
+              alt="Philos Logo"
+              className="w-20 h-20 rounded-[22%] object-cover ring-1 ring-white/20 shadow-lg"
             />
           </div>
         </div>
 
         <div className="space-y-2">
           <h1 className="font-display text-2xl font-semibold text-white tracking-tight">
-            P.I
+            Philos
           </h1>
 
           {isWaking && (
             <p className="text-sm text-slate-200/90 leading-relaxed">
-              P.I is waking up, please wait about a minute.
+              Philos is waking up, please wait about a minute.
             </p>
           )}
 

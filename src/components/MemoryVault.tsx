@@ -170,7 +170,7 @@ export function MemoryVault({
           Goutam's Memory Vault
         </h2>
         <p className="text-sm text-slate-400 max-w-2xl">
-          P.I automatically sorts memories into Family, Friends, Preferences, Important Dates, Tasks, and Locations—and recognizes your people whenever they ask.
+          Philos automatically sorts memories into Family, Friends, Preferences, Important Dates, Tasks, and Locations—and recognizes your people whenever they ask.
         </p>
       </div>
 
@@ -218,8 +218,8 @@ export function MemoryVault({
               </div>
               <p className="text-xs sm:text-sm text-slate-300/85 leading-relaxed">
                 {userPhoto
-                  ? `P.I aapko ${userPhoto.name} ke roop mein yaad rakhta hai—kisi bhi photo mein aapki shakal dekh kar turant pehchan lega.`
-                  : "Apni photo save karein taaki P.I yaad rakhe ki aap Goutam hain aur kisi bhi photo mein aapko jaldi pehchan sake."}
+                  ? `Philos aapko ${userPhoto.name} ke roop mein yaad rakhta hai—kisi bhi photo mein aapki shakal dekh kar turant pehchan lega.`
+                  : "Apni photo save karein taaki Philos yaad rakhe ki aap Goutam hain aur kisi bhi photo mein aapko jaldi pehchan sake."}
               </p>
             </div>
           </div>

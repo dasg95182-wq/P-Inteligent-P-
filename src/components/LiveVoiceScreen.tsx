@@ -428,7 +428,7 @@ export function LiveVoiceScreen({
         <div className="w-72 h-72 sm:w-80 sm:h-80 flex items-center justify-center">
           <canvas
             ref={canvasRef}
-            aria-label={`P.I Live voice equalizer — ${statusLabel}`}
+            aria-label={`Philos Live voice equalizer — ${statusLabel}`}
             className="w-full h-full block"
           />
         </div>
@@ -675,7 +675,7 @@ export function LiveVoiceScreen({
             type="text"
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
-            placeholder="Ask P.I."
+            placeholder="Ask Philos"
             className="flex-1 min-w-0 min-h-[40px] bg-transparent px-2 text-sm sm:text-[15px] text-white placeholder:text-zinc-500 focus:outline-none"
           />
 

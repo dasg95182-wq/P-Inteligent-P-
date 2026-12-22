@@ -21,7 +21,7 @@ export const HUD_PALETTE_META: Record<HudPalettePhase, HudPaletteMeta> = {
     textAccentHex: "#FBBF24",
   },
   day: {
-    label: "P.I Green",
+    label: "Philos Green",
     tone: "Emerald",
     bgHex: "#000000",
     surfaceHex: "#111111",
@@ -49,7 +49,7 @@ export const HUD_PALETTE_META: Record<HudPalettePhase, HudPaletteMeta> = {
   },
   fixed: {
     label: "Classic",
-    tone: "P.I green",
+    tone: "Philos green",
     bgHex: "#000000",
     surfaceHex: "#111111",
     borderHex: "#10B981",

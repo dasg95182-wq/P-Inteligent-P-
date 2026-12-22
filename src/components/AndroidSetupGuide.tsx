@@ -5,49 +5,49 @@ const PERMISSIONS_LIST = [
   {
     name: "Foreground Service & Microphone",
     androidPermission: "FOREGROUND_SERVICE_MICROPHONE + RECORD_AUDIO",
-    why: "Required so P.I ('P') keeps listening and speaking even after you lock your phone screen.",
+    why: "Required so Philos keeps listening and speaking even after you lock your phone screen.",
     howToEnable:
-      "Android Settings > Apps > P.I > Permissions > Microphone > Allow all the time.",
+      "Android Settings > Apps > Philos > Permissions > Microphone > Allow all the time.",
     webStatus: "Active while browser tab is open; Wake Lock keeps screen/audio alive.",
   },
   {
     name: "Screen Capture & Live Vision (MediaProjection)",
     androidPermission: "FOREGROUND_SERVICE_MEDIA_PROJECTION",
-    why: "Lets P.I see your phone screen (clock, status bar, calendar, or open apps) so P can tell you time, date, weekday, month, year, or read what's on screen.",
+    why: "Lets Philos see your phone screen (clock, status bar, calendar, or open apps) so it can tell you time, date, weekday, month, year, or read what's on screen.",
     howToEnable:
-      "Tap 'Start now' on Android's screen-projection dialog when enabling Screen View in P.I.",
+      "Tap 'Start now' on Android's screen-projection dialog when enabling Screen View in Philos.",
     webStatus: "Active via Share Screen button or Live Clock Screen HUD.",
   },
   {
     name: "Ignore Battery Optimizations",
     androidPermission: "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
-    why: "Prevents Android Doze mode from pausing P.I in the background when the screen is off.",
+    why: "Prevents Android Doze mode from pausing Philos in the background when the screen is off.",
     howToEnable:
-      "Android Settings > Apps > P.I > App battery usage > Unrestricted.",
+      "Android Settings > Apps > Philos > App battery usage > Unrestricted.",
     webStatus: "Native Android APK setting (not controlled by Chrome).",
   },
   {
     name: "Accessibility Service (Cross-App Control)",
     androidPermission: "BIND_ACCESSIBILITY_SERVICE",
-    why: "Allows P.I to open other apps and tap buttons, search bars, or Send inside WhatsApp, Spotify, or Settings.",
+    why: "Allows Philos to open other apps and tap buttons, search bars, or Send inside WhatsApp, Spotify, or Settings.",
     howToEnable:
-      "Android Settings > Accessibility > Installed apps > P.I Assistant > Turn On.",
+      "Android Settings > Accessibility > Installed apps > Philos Assistant > Turn On.",
     webStatus: "Web preview uses Intent URIs; full in-app clicks require native AccessibilityService.",
   },
   {
     name: "Notification Access (Incoming Message Sender)",
     androidPermission: "BIND_NOTIFICATION_LISTENER_SERVICE",
-    why: "Allows P.I to detect who sent a WhatsApp, SMS, Instagram, or Gmail message while you are talking to P and announce the sender name out loud.",
+    why: "Allows Philos to detect who sent a WhatsApp, SMS, Instagram, or Gmail message while you are talking to Philos and announce the sender name out loud.",
     howToEnable:
-      "Android Settings > Notifications > Notification access > P.I > Allow.",
+      "Android Settings > Notifications > Notification access > Philos > Allow.",
     webStatus: "Use Test Alert or Android webhook (/api/pee/incoming-message) while talking.",
   },
   {
     name: "Display Over Other Apps",
     androidPermission: "SYSTEM_ALERT_WINDOW",
-    why: "Optional permission to show P's floating voice indicator while another app is open.",
+    why: "Optional permission to show Philos's floating voice indicator while another app is open.",
     howToEnable:
-      "Android Settings > Apps > P.I > Display over other apps > Allow.",
+      "Android Settings > Apps > Philos > Display over other apps > Allow.",
     webStatus: "Native Android APK setting.",
   },
 ];
@@ -65,7 +65,7 @@ const CODE_SNIPPETS: Record<"manifest" | "foreground" | "accessibility" | "notif
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
   <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
-  <application android:label="P.I">
+  <application android:label="Philos">
     <service
       android:name=".PIForegroundService"
       android:foregroundServiceType="microphone|mediaProjection"
@@ -101,7 +101,7 @@ const CODE_SNIPPETS: Record<"manifest" | "foreground" | "accessibility" | "notif
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     val notification = NotificationCompat.Builder(this, "pi_channel")
-      .setContentTitle("P.I (Personal Intelligence) is awake for Goutam")
+      .setContentTitle("Philos is awake for Goutam")
       .setContentText("Listening & watching screen view in background")
       .setSmallIcon(R.drawable.ic_mic)
       .setOngoing(true)
@@ -175,7 +175,7 @@ const CODE_SNIPPETS: Record<"manifest" | "foreground" | "accessibility" | "notif
     }
 
     // POST { sender, appName, preview } to https://<YOUR_APP_URL>/api/pee/incoming-message
-    // P.I will immediately announce who sent the message in Hindi male voice!
+    // Philos will immediately announce who sent the message in Hindi male voice!
   }
 }`,
   },
@@ -198,7 +198,7 @@ export function AndroidSetupGuide() {
           Android Permissions, Screen Vision & Screen-Off Setup
         </h2>
         <p className="text-sm text-slate-400 max-w-3xl">
-          P.I (Personal Intelligence — "P") works right away in your browser for voice chat, screen view, male voice replies, and memory. For full phone-wide screen vision and background control across all apps, Android requires these permissions in a native APK wrapper.
+          Philos works right away in your browser for voice chat, screen view, male voice replies, and memory. For full phone-wide screen vision and background control across all apps, Android requires these permissions in a native APK wrapper.
         </p>
       </div>
 
@@ -206,7 +206,7 @@ export function AndroidSetupGuide() {
         <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
         <div className="text-sm text-slate-200 leading-relaxed">
           <strong className="font-semibold text-white">Step-by-step honesty check:</strong>{" "}
-          Web browsers cannot read other Android apps in the background or stay awake forever when the screen locks. Enable the 5 Android permissions below when installing P.I as an Android app.
+          Web browsers cannot read other Android apps in the background or stay awake forever when the screen locks. Enable the 5 Android permissions below when installing Philos as an Android app.
         </div>
       </div>
 
