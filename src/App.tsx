@@ -114,7 +114,6 @@ export default function App() {
     banterLevel: "playful",
     banterIntensity: 70,
     continuousListen: true,
-    alwaysOnMic: true,
     unlimitedTalk: true,
     lowPowerMode: "auto",
     language: "hi",
@@ -160,7 +159,6 @@ export default function App() {
       batteryLevel <= 20);
   const unlimitedTalkEnabled =
     settings.unlimitedTalk ?? settings.continuousListen ?? true;
-  const alwaysOnMicEnabled = settings.alwaysOnMic ?? true;
 
   const isOnRef = useRef(false);
   const authTokenRef = useRef(authToken);
@@ -168,7 +166,6 @@ export default function App() {
   const isSlowNetworkRef = useRef(isSlowNetwork);
   const statusRef = useRef<PeeStatus>("off");
   const isPausedRef = useRef(false);
-  const alwaysOnMicRef = useRef(true);
   const unlimitedTalkRef = useRef(true);
   const manualMicPausedRef = useRef(false);
   const micBlockedRef = useRef(false);
@@ -223,10 +220,6 @@ export default function App() {
   useEffect(() => {
     statusRef.current = status;
   }, [status]);
-
-  useEffect(() => {
-    alwaysOnMicRef.current = alwaysOnMicEnabled;
-  }, [alwaysOnMicEnabled]);
 
   useEffect(() => {
     unlimitedTalkRef.current = unlimitedTalkEnabled;
@@ -1935,17 +1928,22 @@ export default function App() {
     clearStreamingDraft();
     stopSpeechOutput();
     isPausedRef.current = false;
+    manualMicPausedRef.current = true;
     micOpenRef.current = false;
     setIsMicOpen(false);
+    stopListening();
+    updateStatus(isOnRef.current ? "idle" : "off");
     void playInstantCue("thikHai");
-  }, [clearStreamingDraft, playInstantCue, stopSpeechOutput]);
+  }, [clearStreamingDraft, playInstantCue, stopListening, stopSpeechOutput, updateStatus]);
 
   const openMicWithCue = useCallback(() => {
     isPausedRef.current = false;
+    manualMicPausedRef.current = false;
     micOpenRef.current = true;
     setIsMicOpen(true);
+    updateStatus("listening");
     void playInstantCue("bol");
-  }, [playInstantCue]);
+  }, [playInstantCue, updateStatus]);
 
   const handleBargeIn = useCallback(() => {
     if (
@@ -1974,24 +1972,9 @@ export default function App() {
     async (text: string) => {
       const trimmedCommand = text.trim();
       if (MUTE_KEYWORD_RE.test(trimmedCommand)) {
-        if (!isOnRef.current) {
-          setIsOn(true);
-          isOnRef.current = true;
+        if (isOnRef.current) {
+          muteMicWithCue();
         }
-        muteMicWithCue();
-        return;
-      }
-      if (
-        /^(?:hey|ok|okay|sun|suno)?[\s,.:-]*(?:p|pi|p\.i\.?|pee|pe|pea|पी|पि|पी\.|ପି|ପୀ)(?:[\s,.:-]*(?:mic|mike|माइक|ମାଇକ୍)[\s,.:-]*(?:on|chalu|start|ऑन|चालू|ଅନ୍|ଚାଲୁ)(?:[\s,.:-]*(?:kar|karo|kardo|कर|करो|କର))?)?[\s,.:!?-]*$/i.test(
-          trimmedCommand
-        )
-      ) {
-        if (!isOnRef.current) {
-          setIsOn(true);
-          isOnRef.current = true;
-        }
-        openMicWithCue();
-        resumeUnlimitedListeningRef.current();
         return;
       }
       if (isPausedRef.current) {
@@ -2178,7 +2161,6 @@ export default function App() {
       enqueuePcmChunks,
       finishPcmStream,
       muteMicWithCue,
-      openMicWithCue,
       playMaleAudio,
       readNdjsonStream,
       scheduleStreamingDelta,
@@ -2509,6 +2491,7 @@ export default function App() {
     async (utterance: SilentMicUtterance) => {
       if (
         !isOnRef.current ||
+        !micOpenRef.current ||
         manualMicPausedRef.current ||
         micBlockedRef.current ||
         utteranceInFlightRef.current ||
@@ -2533,88 +2516,7 @@ export default function App() {
         }
         const base64 = uint8ArrayToBase64(new Uint8Array(buffer));
 
-        // Mode 1: App is ON, conversational Mic is OFF — listen ONLY for wake word "P"
-        if (!micOpenRef.current) {
-          const isCrispForegroundWake =
-            utterance.durationMs >= 140 &&
-            utterance.durationMs <= 1650 &&
-            utterance.rms >= Math.max(0.013, utterance.noiseFloorRms * 2.1);
-
-          const wakeController = new AbortController();
-          const wakeTimer = window.setTimeout(() => wakeController.abort(), 5500);
-          const startedAt = Date.now();
-          let res: Response | null = null;
-          try {
-            res = await authFetch("/api/pee/wake-check", {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-              },
-              signal: wakeController.signal,
-              body: JSON.stringify({ audioBase64: base64, mimeType: "audio/wav" }),
-            });
-          } catch {
-            res = null;
-          } finally {
-            window.clearTimeout(wakeTimer);
-          }
-
-          if (!isOnRef.current) return;
-
-          const elapsed = Date.now() - startedAt;
-          if (elapsed > 5000 && !isSlowNetworkRef.current) {
-            setIsSlowNetwork(true);
-          } else if (elapsed < 3200 && isSlowNetworkRef.current && !detectSlowNetwork()) {
-            setIsSlowNetwork(false);
-          }
-
-          if (!res || !res.ok) {
-            if (res && (res.status === 401 || res.status === 429)) {
-              const errData = (await res.json().catch(() => ({}))) as { error?: string };
-              if (errData.error) setErrorMsg(errData.error);
-              return;
-            }
-            if (isCrispForegroundWake && !micOpenRef.current) {
-              setHeardHint(null);
-              utteranceInFlightRef.current = false;
-              openMicWithCue();
-            }
-            return;
-          }
-
-          const data = (await res.json()) as {
-            action?: "WAKE_P" | "WAKE_P_QUERY" | "MUTE" | "IGNORE";
-            heard?: string;
-            networkError?: boolean;
-          };
-          if (data.action === "WAKE_P" && isOnRef.current && !micOpenRef.current) {
-            setHeardHint(null);
-            utteranceInFlightRef.current = false;
-            openMicWithCue();
-          } else if (
-            data.action === "WAKE_P_QUERY" &&
-            data.heard &&
-            isOnRef.current &&
-            !micOpenRef.current
-          ) {
-            setHeardHint(null);
-            micOpenRef.current = true;
-            setIsMicOpen(true);
-            utteranceInFlightRef.current = false;
-            await handleSendMessage(data.heard);
-          } else if (data.networkError) {
-            if (isCrispForegroundWake && isOnRef.current && !micOpenRef.current) {
-              setHeardHint(null);
-              utteranceInFlightRef.current = false;
-              openMicWithCue();
-            }
-          } else if (data.heard) {
-            showHeardHint(`Sunai diya: "${data.heard}" · Shuru karne ke liye "P" bolein`, 3200);
-          }
-          return;
-        }
-
-        // Mode 2: Mic is ON — direct single-turn streaming voice chat (halves latency)
+        // Direct single-turn streaming voice chat (halves latency)
         if (!attachedDocument && !attachedWebpageUrl) {
           setErrorMsg(null);
           setHeardHint(null);
@@ -2848,11 +2750,9 @@ export default function App() {
       handleSendMessage,
       isSpeechOutputActive,
       muteMicWithCue,
-      openMicWithCue,
       playMaleAudio,
       readNdjsonStream,
       scheduleStreamingDelta,
-      showHeardHint,
       speakWithBrowserFallback,
       stopSpeechOutput,
       unlockAudio,
@@ -2863,13 +2763,13 @@ export default function App() {
 
   // Silent Web Audio listener: zero Android/browser tone; stays active even when screen turns off
   const startSilentListening = useCallback(async (): Promise<boolean> => {
-    if (!isOnRef.current || !isSilentMicSupported() || micBlockedRef.current) {
+    if (!isOnRef.current || !micOpenRef.current || !isSilentMicSupported() || micBlockedRef.current) {
       return false;
     }
     if (silentMicRef.current?.isActive()) {
       void silentMicRef.current.resume();
       setIsListening(true);
-      updateStatus(micOpenRef.current ? "listening" : "idle");
+      updateStatus("listening");
       return true;
     }
 
@@ -2879,10 +2779,10 @@ export default function App() {
       audioContext: sharedCtx,
       shouldPauseCapture: () =>
         !isOnRef.current ||
+        !micOpenRef.current ||
         utteranceInFlightRef.current ||
         isCuePlayingRef.current ||
         Date.now() < cueGuardUntilRef.current,
-      isWakeMode: () => !micOpenRef.current,
       isAiSpeaking: () =>
         isOnRef.current &&
         micOpenRef.current &&
@@ -2908,7 +2808,7 @@ export default function App() {
       onError: () => {
         silentMicRef.current = null;
         setIsListening(false);
-        if (isOnRef.current && !manualMicPausedRef.current && !micBlockedRef.current) {
+        if (isOnRef.current && micOpenRef.current && !manualMicPausedRef.current && !micBlockedRef.current) {
           const delayMs = Math.min(2500, 450 * Math.pow(2, micRetryCountRef.current));
           micRetryCountRef.current = Math.min(3, micRetryCountRef.current + 1);
           if (micRestartTimerRef.current !== null) {
@@ -2916,7 +2816,7 @@ export default function App() {
           }
           micRestartTimerRef.current = window.setTimeout(() => {
             micRestartTimerRef.current = null;
-            if (isOnRef.current && !manualMicPausedRef.current && !micBlockedRef.current) {
+            if (isOnRef.current && micOpenRef.current && !manualMicPausedRef.current && !micBlockedRef.current) {
               void startSilentListening();
             }
           }, delayMs);
@@ -2949,13 +2849,13 @@ export default function App() {
 
   useEffect(() => {
     resumeUnlimitedListeningRef.current = () => {
-      if (!isOnRef.current || manualMicPausedRef.current || micBlockedRef.current) {
+      if (!isOnRef.current || !micOpenRef.current || manualMicPausedRef.current || micBlockedRef.current) {
         return;
       }
       if (silentMicRef.current?.isActive()) {
         void silentMicRef.current.resume();
         if (!isCuePlayingRef.current && statusRef.current !== "thinking") {
-          updateStatus(micOpenRef.current ? "listening" : "idle");
+          updateStatus("listening");
         }
         return;
       }
@@ -2964,31 +2864,33 @@ export default function App() {
       }
       micRestartTimerRef.current = window.setTimeout(() => {
         micRestartTimerRef.current = null;
-        if (isOnRef.current && !manualMicPausedRef.current && !micBlockedRef.current) {
+        if (isOnRef.current && micOpenRef.current && !manualMicPausedRef.current && !micBlockedRef.current) {
           void startSilentListening();
         }
       }, 60);
     };
   }, [startSilentListening, updateStatus]);
 
-  // Keep silent mic off when App is OFF; run quiet wake-word listener while App is ON
+  // Run microphone listener only when Live or Mic button is actively turned on
   useEffect(() => {
-    if (!isOn) {
+    if (!isOn || !isMicOpen) {
       stopListening();
-      stopKeepAliveAudio();
+      if (!isOn) {
+        stopKeepAliveAudio();
+      }
       return;
     }
     startKeepAliveAudio();
     if (!silentMicRef.current?.isActive() && !micBlockedRef.current) {
       void startSilentListening();
     }
-  }, [isOn, startKeepAliveAudio, startSilentListening, stopKeepAliveAudio, stopListening]);
+  }, [isMicOpen, isOn, startKeepAliveAudio, startSilentListening, stopKeepAliveAudio, stopListening]);
 
-  // Background watchdog keeps silent audio keepalive, AudioContext, and mic capture alive when screen turns off
+  // Background watchdog keeps silent audio keepalive, AudioContext, and mic capture alive while mic is actively on
   useEffect(() => {
-    if (!isOn) return;
+    if (!isOn || !isMicOpen) return;
     const id = window.setInterval(() => {
-      if (!isOnRef.current) return;
+      if (!isOnRef.current || !micOpenRef.current) return;
       startKeepAliveAudio();
       if (audioCtxRef.current?.state === "suspended") {
         void audioCtxRef.current.resume().catch(() => undefined);
@@ -3004,7 +2906,7 @@ export default function App() {
       }
     }, 2500);
     return () => window.clearInterval(id);
-  }, [isOn, startKeepAliveAudio, startSilentListening]);
+  }, [isMicOpen, isOn, startKeepAliveAudio, startSilentListening]);
 
   useEffect(() => {
     return () => {
@@ -3054,10 +2956,10 @@ export default function App() {
     }
   }, [muteMicWithCue, openMicWithCue, startKeepAliveAudio, startSilentListening]);
 
-  // Keep mic, keepalive audio, and wake lock active across screen-off and tab visibility transitions
+  // Keep mic, keepalive audio, and wake lock active across screen-off and tab visibility transitions while mic is on
   useEffect(() => {
     const handleVisibility = () => {
-      if (!isOnRef.current) return;
+      if (!isOnRef.current || !micOpenRef.current) return;
       startKeepAliveAudio();
       if (audioCtxRef.current?.state === "suspended") {
         void audioCtxRef.current.resume().catch(() => undefined);
@@ -3111,7 +3013,7 @@ export default function App() {
       return;
     }
 
-    // Turn App ON and start Mic immediately, waiting for "P" once per session
+    // Start mic immediately and listen continuously (no wake word required)
     unlockAudio();
     stopSpeechOutput();
     clearStreamingDraft();
@@ -3126,18 +3028,21 @@ export default function App() {
       streamAbortRef.current = null;
     }
 
-    micOpenRef.current = false;
-    setIsMicOpen(false);
+    micOpenRef.current = true;
+    setIsMicOpen(true);
     setIsOn(true);
     isOnRef.current = true;
-    updateStatus("idle");
+    updateStatus("listening");
 
     startKeepAliveAudio();
     void acquireBackgroundSession();
     void preloadVoiceCues();
     const started = await startSilentListening();
     if (!started && micBlockedRef.current) {
-      setErrorMsg("Microphone permission is blocked. Enable mic access in browser settings so App & Mic can turn on together.");
+      micOpenRef.current = false;
+      setIsMicOpen(false);
+      updateStatus("idle");
+      setErrorMsg("Microphone permission is blocked. Enable mic access in browser settings to use voice.");
     }
   }, [
     acquireBackgroundSession,

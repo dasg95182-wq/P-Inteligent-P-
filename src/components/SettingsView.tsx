@@ -685,45 +685,6 @@ export function SettingsView({
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-medium text-white">
-                  Wake-Word Standby (&quot;P&quot;)
-                </p>
-                <p className="text-xs text-slate-300/80">
-                  Wait quietly for &quot;P&quot; when App is On; mic turns on only after saying &quot;P&quot;
-                </p>
-              </div>
-              <div className="flex items-center gap-1 p-1 rounded-2xl liquid-glass-subtle shrink-0">
-                {(
-                  [
-                    { val: true, label: "On" },
-                    { val: false, label: "Off" },
-                  ] as const
-                ).map((item) => {
-                  const alwaysOnEnabled = settings.alwaysOnMic ?? true;
-                  return (
-                    <button
-                      key={String(item.val)}
-                      type="button"
-                      onClick={() =>
-                        onUpdateSettings({
-                          alwaysOnMic: item.val,
-                        })
-                      }
-                      className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                        alwaysOnEnabled === item.val
-                          ? "liquid-glass-accent text-white"
-                          : "text-slate-300 hover:text-white"
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-3 pt-3 liquid-line-t">
-              <div>
-                <p className="text-sm font-medium text-white">
                   Unlimited Talking Time
                 </p>
                 <p className="text-xs text-slate-300/80">

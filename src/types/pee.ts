@@ -124,7 +124,6 @@ export interface PeeSettings {
   banterLevel: "playful" | "chill";
   banterIntensity: number;
   continuousListen: boolean;
-  alwaysOnMic?: boolean;
   unlimitedTalk?: boolean;
   lowPowerMode?: LowPowerMode;
   language: "hi" | "en" | "or";

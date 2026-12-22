@@ -17,7 +17,6 @@ export interface SilentMicOptions {
   audioContext?: AudioContext;
   shouldPauseCapture?: () => boolean;
   isAiSpeaking?: () => boolean;
-  isWakeMode?: () => boolean;
   onBargeIn?: () => void | Promise<void>;
   onUtterance: (utterance: SilentMicUtterance) => void | Promise<void>;
   onAudioLevel?: (level: number, bands: [number, number, number, number]) => void;
@@ -110,7 +109,7 @@ function normalizeAndTrimSpeech(
     }
   }
 
-  // Keep ~75ms padding on both sides so plosives like "P" are never clipped
+  // Keep ~75ms padding on both sides so initial consonant sounds are never clipped
   const padBlocks = 4;
   const startIdx = firstActive >= 0 ? Math.max(0, firstActive - padBlocks) : 0;
   const endIdx =
@@ -128,7 +127,7 @@ function normalizeAndTrimSpeech(
     offset += blocks[b].length;
   }
 
-  // Gently normalize quiet foreground voices so Gemini hears soft "P" clearly even on slow/quiet mics
+  // Gently normalize quiet foreground voices so Gemini hears speech clearly even on quiet mics
   if (maxPeak > 0.015 && maxPeak < 0.45) {
     const gain = Math.min(5.5, 0.58 / maxPeak);
     for (let i = 0; i < merged.length; i++) {
@@ -334,8 +333,8 @@ export async function startSilentMicListener(
       voicedBlockCount > 0 ? voicedRmsSum / voicedBlockCount : 0;
     resetVadState();
 
-    // Reject ultra-brief clicks while reliably capturing crisp single-syllable "P" / "mute"
-    const minVoicedMs = options.isWakeMode?.() ? 38 : 60;
+    // Reject ultra-brief clicks while reliably capturing short spoken commands like "mute"
+    const minVoicedMs = 60;
     if (
       totalSamples <= 0 ||
       capturedVoicedMs < minVoicedMs ||
@@ -500,7 +499,7 @@ export async function startSilentMicListener(
         voicedRmsSum += rms;
         voicedBlockCount += 1;
         if (blockPeak > peakAmplitude) peakAmplitude = blockPeak;
-        // Fast onset: 2 blocks (~42ms) triggers cleanly so single-syllable "P" is never missed
+        // Fast onset: 2 blocks (~42ms) triggers cleanly so the start of speech is never missed
         if (onsetCount >= 2) {
           inSpeech = true;
           silenceMs = 0;
@@ -532,9 +531,8 @@ export async function startSilentMicListener(
     }
 
     const utteranceMs = (utteranceSamples / sampleRate) * 1000;
-    const isWake = Boolean(options.isWakeMode?.());
-    const requiredSilenceMs = isWake ? 230 : 460;
-    const minUtteranceMs = isWake ? 180 : 300;
+    const requiredSilenceMs = 460;
+    const minUtteranceMs = 300;
     if ((silenceMs >= requiredSilenceMs && utteranceMs >= minUtteranceMs) || utteranceMs >= 12000) {
       commitUtterance(sustainThreshold);
     }

@@ -129,7 +129,6 @@ interface PeeSettings {
   banterLevel: "playful" | "chill";
   banterIntensity: number;
   continuousListen: boolean;
-  alwaysOnMic: boolean;
   unlimitedTalk: boolean;
   lowPowerMode: LowPowerMode;
   language: "hi" | "en" | "or";
@@ -186,7 +185,6 @@ const DEFAULT_STORE: PeeStore = {
     banterLevel: "playful",
     banterIntensity: 70,
     continuousListen: true,
-    alwaysOnMic: true,
     unlimitedTalk: true,
     lowPowerMode: "auto",
     language: "hi",
@@ -551,7 +549,6 @@ function normalizeStore(parsed: Partial<PeeStore>): { store: PeeStore; migrated:
             ? 25
             : 70,
         continuousListen: resolvedUnlimited,
-        alwaysOnMic: parsed.settings?.alwaysOnMic ?? true,
         unlimitedTalk: resolvedUnlimited,
         lowPowerMode: isValidLowPowerMode(rawLowPower) ? rawLowPower : "auto",
         language:
@@ -3533,7 +3530,6 @@ async function startServer() {
       banterLevel,
       banterIntensity,
       continuousListen,
-      alwaysOnMic,
       unlimitedTalk,
       lowPowerMode,
       language,
@@ -3554,9 +3550,6 @@ async function startServer() {
     } else if (banterLevel === "playful" || banterLevel === "chill") {
       store.settings.banterLevel = banterLevel;
       store.settings.banterIntensity = banterLevel === "playful" ? 70 : 25;
-    }
-    if (typeof alwaysOnMic === "boolean") {
-      store.settings.alwaysOnMic = alwaysOnMic;
     }
     if (typeof unlimitedTalk === "boolean") {
       store.settings.unlimitedTalk = unlimitedTalk;
@@ -5265,205 +5258,6 @@ async function startServer() {
       voiceName,
       nextRetryAt: getNextGeminiTtsRetryAt(keyHash),
     });
-  });
-
-  // Ultra-fast wake-word check when App is ON and conversational Mic is OFF (listens for "P")
-  app.post("/api/pee/wake-check", async (req, res) => {
-    try {
-      const { audioBase64, mimeType } = req.body ?? {};
-      if (!audioBase64) {
-        return res.json({ action: "IGNORE" });
-      }
-      const normalizedMime = String(mimeType || "audio/wav");
-      const rawBase64 = String(audioBase64);
-
-      if (normalizedMime.includes("wav")) {
-        const wavBuf = Buffer.from(rawBase64, "base64");
-        if (wavBuf.length > 44 && wavBuf.toString("ascii", 0, 4) === "RIFF") {
-          let peak = 0;
-          let sumSq = 0;
-          let sampleCount = 0;
-          for (let i = 44; i + 1 < wavBuf.length; i += 2) {
-            const sample = wavBuf.readInt16LE(i);
-            const abs = sample < 0 ? -sample : sample;
-            if (abs > peak) peak = abs;
-            sumSq += sample * sample;
-            sampleCount += 1;
-          }
-          const rms = sampleCount > 0 ? Math.sqrt(sumSq / sampleCount) : 0;
-          if (peak < 90 || rms < 18) {
-            return res.json({ action: "IGNORE" });
-          }
-        }
-      }
-
-      const ai = getAiClient(req.authUser!.id);
-      const keyHash = getClientKeyHash(ai);
-      const now = Date.now();
-      let rawLine: string | null = null;
-      let lastErrMsg = "";
-      let keyInvalid = false;
-
-      // Try zero-thinking audio transcription model first for sub-second wake-word detection
-      const transcribeModel = "gemini-3.5-transcribe";
-      const transcribeCooldownKey = scopedKey(keyHash, transcribeModel);
-      if (
-        !permanentlyUnavailableModels.has(transcribeModel) &&
-        (chatModelCooldownUntil.get(transcribeCooldownKey) ?? 0) <= now
-      ) {
-        const tCtrl = new AbortController();
-        const tTimer = setTimeout(() => {
-          tCtrl.abort(new Error("TIMEOUT: wake-check gemini-3.5-transcribe exceeded 3500ms"));
-        }, 3500);
-        try {
-          const tRes = await ai.models.generateContent({
-            model: transcribeModel,
-            contents: {
-              parts: [
-                { inlineData: { mimeType: normalizedMime, data: rawBase64 } },
-                {
-                  text: "Transcribe exact short foreground speech in Hindi, Odia, or English (often the wake word 'P' or 'mute'). Output ONLY the spoken words, or empty string if only silence/tone/noise.",
-                },
-              ],
-            },
-            config: { abortSignal: tCtrl.signal },
-          });
-          rawLine = (tRes.text || "").trim();
-        } catch (err) {
-          lastErrMsg = sanitizeErrorForLog(err instanceof Error ? err.message : String(err));
-          if (isInvalidKeyError(lastErrMsg)) {
-            keyInvalid = true;
-          } else if (lastErrMsg.includes("404") || lastErrMsg.includes("NOT_FOUND")) {
-            permanentlyUnavailableModels.add(transcribeModel);
-          } else if (isQuotaError(err)) {
-            recordChatModelFailure(transcribeModel, lastErrMsg, err, keyHash);
-          } else {
-            setBoundedMap(chatModelCooldownUntil, transcribeCooldownKey, Date.now() + 15_000);
-          }
-        } finally {
-          clearTimeout(tTimer);
-        }
-      }
-
-      if (keyInvalid) {
-        return res.status(401).json({
-          action: "IGNORE",
-          error: "This key is not working, please check it.",
-        });
-      }
-
-      if (rawLine === null) {
-        const candidates = getOrderedChatCandidates(true, keyHash).filter(
-          (c) => c.model !== "gemini-4-hydrogen"
-        );
-        for (const candidate of candidates) {
-          try {
-            const response = await withRetry(() => {
-              const controller = new AbortController();
-              const timer = setTimeout(() => {
-                controller.abort(new Error(`TIMEOUT: wake-check ${candidate.model} exceeded 4000ms`));
-              }, 4000);
-              return ai.models
-                .generateContent({
-                  model: candidate.model,
-                  contents: {
-                    parts: [
-                      { inlineData: { mimeType: normalizedMime, data: rawBase64 } },
-                      {
-                        text:
-                          "Foreground speech only (Hindi/Odia/English). Reply in ONE short line ONLY:\n" +
-                          "- `P` if speaker says 'P' (e.g. 'P', 'Pi', 'Pee', 'पी', 'ପି', 'Hey P', 'OK P', 'P mic on kar')\n" +
-                          "- `Q:<words>` if speaker says 'P' followed by a question or request (e.g. 'P aaj weather kya hai')\n" +
-                          "- `M` if speaker says mute/chup/stop\n" +
-                          "- `N:<words>` for anything else, or `N:` if silence/noise.",
-                      },
-                    ],
-                  },
-                  config: {
-                    thinkingConfig: { thinkingLevel: candidate.thinkingLevel },
-                    abortSignal: controller.signal,
-                  },
-                })
-                .finally(() => clearTimeout(timer));
-            }, 1);
-            const txt = (response.text || "").trim();
-            if (txt) {
-              rawLine = txt.split(/\r?\n/)[0].trim();
-              break;
-            }
-          } catch (err) {
-            lastErrMsg = sanitizeErrorForLog(err instanceof Error ? err.message : String(err));
-            if (isInvalidKeyError(lastErrMsg)) {
-              return res.status(401).json({
-                action: "IGNORE",
-                error: "This key is not working, please check it.",
-              });
-            }
-            if (!recordChatModelFailure(candidate.model, lastErrMsg, err, keyHash)) {
-              break;
-            }
-          }
-        }
-      }
-
-      if (rawLine === null) {
-        if (isQuotaError(lastErrMsg)) {
-          return res.status(429).json({
-            action: "IGNORE",
-            error: isDailyQuotaError(lastErrMsg)
-              ? "Your free limit for today is over, try again tomorrow."
-              : "Too many requests right now. Please wait a few seconds and try again.",
-          });
-        }
-        return res.json({
-          action: "IGNORE",
-          networkError: Boolean(lastErrMsg),
-        });
-      }
-
-      let code = "N";
-      let heard = "";
-      const colonIdx = rawLine.indexOf(":");
-      if (colonIdx > 0 && colonIdx <= 14) {
-        code = rawLine.slice(0, colonIdx).trim().toUpperCase();
-        heard = rawLine.slice(colonIdx + 1).trim();
-      } else {
-        const upper = rawLine.toUpperCase();
-        if (upper === "P" || upper === "WAKE_P" || upper === "M" || upper === "MUTE" || upper === "N" || upper === "IGNORE") {
-          code = upper;
-          heard = upper === "P" || upper === "WAKE_P" ? "P" : upper === "M" || upper === "MUTE" ? "mute" : "";
-        } else {
-          heard = rawLine;
-        }
-      }
-
-      if (/^(\[[^\]]*\]|\([^)]*\)|\.+|\s|-|00:00)+$/i.test(heard)) {
-        heard = "";
-      }
-
-      const wakeOnlyRe =
-        /^(?:hey|ok|okay|o|oh|hello|hi|sun|suno|arey|are|bhai)?[\s,.:-]*(?:p|pi|p\.i\.?|pee|pe|pea|py|phee|पी|पि|प|पी\.|ପି|ପୀ|ପ)(?:[\s,.:-]*(?:(?:apna|tera|ka)?[\s,]*(?:mic|mike|mick|माइक|माईक|ମାଇକ୍|ମାଇକ)[\s,.:-]*(?:ko[\s,.:-]*)?(?:on|chalu|open|start|khol|ऑन|चालू|ଅନ୍|ଚାଲୁ)(?:[\s,.:-]*(?:kar|karo|kardo|kar\s+do|karde|कर|करो|कर\s+दो|କର|କରନ୍ତୁ))?|(?:turn[\s,.:-]*on|start|open|on[\s,.:-]*(?:kar|karo|kardo))[\s,.:-]*(?:the[\s,.:-]*)?(?:mic|mike|माइक|ମାଇକ୍)))?[\s,.:!?।-]*$/i;
-      const wakeWithQueryRe =
-        /^(?:hey|ok|okay|o|oh|hello|hi|sun|suno|arey|are|bhai)?[\s,.:-]*(?:p|pi|p\.i\.?|pee|pe|pea|py|phee|पी|पि|प|पी\.|ପି|ପୀ|ପ)(?:[\s,.:-]+(?:(?:apna|tera|ka)?[\s,]*(?:mic|mike|mick|माइक|माईक|ମାଇକ୍|ମାଇକ)[\s,.:-]*(?:ko[\s,.:-]*)?(?:on|chalu|open|start|khol|ऑन|चालू|ଅନ୍|ଚାଲୁ)(?:[\s,.:-]*(?:kar|karo|kardo|kar\s+do|karde|कर|करो|कर\s+दो|କର|କରନ୍ତୁ))?|(?:turn[\s,.:-]*on|start|open|on[\s,.:-]*(?:kar|karo|kardo))[\s,.:-]*(?:the[\s,.:-]*)?(?:mic|mike|माइक|ମାଇକ୍)))?[\s,.:!?।-]+(.+)$/i;
-
-      if (MUTE_COMMAND_RE.test(heard) || code === "M" || code === "MUTE") {
-        return res.json({ action: "MUTE", heard: heard || "mute" });
-      }
-      if (code === "P" || code === "WAKE_P" || wakeOnlyRe.test(heard)) {
-        return res.json({ action: "WAKE_P", heard: heard || "P" });
-      }
-      const queryMatch = heard.match(wakeWithQueryRe);
-      if (
-        ((code === "Q" || code === "WAKE_P_QUERY") && heard.length >= 2) ||
-        (queryMatch && queryMatch[1] && queryMatch[1].trim().length >= 2)
-      ) {
-        const cleanQuery = queryMatch?.[1]?.trim() || heard;
-        return res.json({ action: "WAKE_P_QUERY", heard: cleanQuery });
-      }
-      return res.json({ action: "IGNORE", heard });
-    } catch {
-      res.json({ action: "IGNORE", networkError: true });
-    }
   });
 
   // Single-turn low-latency Voice Chat: listens directly and streams transcript + reply + voice
