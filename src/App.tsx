@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Brain, Mic, ShieldCheck, SlidersHorizontal, Smartphone, Trophy } from "lucide-react";
+import { Settings } from "lucide-react";
 import { AssistantView } from "./components/AssistantView";
-import { CricketRulesHub } from "./components/CricketRulesHub";
-import { EdgeRgbVisualizer, type EdgeVisualizerState } from "./components/EdgeRgbVisualizer";
-import { MemoryVault } from "./components/MemoryVault";
-import { PhoneAppsHub } from "./components/PhoneAppsHub";
+import { LiveVoiceScreen } from "./components/LiveVoiceScreen";
+import { type EdgeVisualizerState } from "./components/EdgeRgbVisualizer";
 import { SettingsView } from "./components/SettingsView";
-import { AndroidSetupGuide } from "./components/AndroidSetupGuide";
 import { QrScannerModal } from "./components/QrScannerModal";
 import { ServerWakeScreen, type ServerWakeState } from "./components/ServerWakeScreen";
 import { AuthScreen, type AuthUser } from "./components/AuthScreen";
@@ -90,15 +87,6 @@ const VOICE_CUES = {
 } as const;
 type CueKey = keyof typeof VOICE_CUES;
 
-const NAV_ITEMS: { id: AppTab; label: string; shortLabel?: string; icon: typeof Mic }[] = [
-  { id: "assistant", label: "Assistant", icon: Mic },
-  { id: "memory", label: "Memory", icon: Brain },
-  { id: "apps", label: "Phone Apps", shortLabel: "Apps", icon: Smartphone },
-  { id: "cricket", label: "Cricket Rules", shortLabel: "Cricket", icon: Trophy },
-  { id: "settings", label: "Settings", icon: SlidersHorizontal },
-  { id: "android", label: "Android Setup", shortLabel: "Android", icon: ShieldCheck },
-];
-
 export default function App() {
   const [serverStatus, setServerStatus] = useState<ServerWakeState | "ready">(() =>
     typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "waking"
@@ -112,6 +100,8 @@ export default function App() {
   const [authToken, setAuthToken] = useState<string>("");
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>("assistant");
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isLiveOpen, setIsLiveOpen] = useState(false);
   const [isOn, setIsOn] = useState(false);
   const [status, setStatus] = useState<PeeStatus>("off");
   const [memories, setMemories] = useState<MemoryItem[]>([]);
@@ -3163,6 +3153,67 @@ export default function App() {
     updateStatus,
   ]);
 
+  const handleOpenLive = useCallback(async () => {
+    setIsSettingsOpen(false);
+    setIsLiveOpen(true);
+    unlockAudio();
+    if (!isOnRef.current) {
+      await handleTogglePower();
+    }
+    if (isOnRef.current) {
+      isPausedRef.current = false;
+      manualMicPausedRef.current = false;
+      micOpenRef.current = true;
+      setIsMicOpen(true);
+      updateStatus("listening");
+      resumeUnlimitedListeningRef.current();
+    }
+  }, [handleTogglePower, unlockAudio, updateStatus]);
+
+  const handleCloseLive = useCallback(async () => {
+    setIsLiveOpen(false);
+    if (isOnRef.current) {
+      await handleTogglePower();
+    }
+  }, [handleTogglePower]);
+
+  const handleToggleLiveMicMute = useCallback(() => {
+    if (micOpenRef.current) {
+      muteMicWithCue();
+      return;
+    }
+    if (!isOnRef.current) {
+      void handleOpenLive();
+      return;
+    }
+    manualMicPausedRef.current = false;
+    openMicWithCue();
+    resumeUnlimitedListeningRef.current();
+  }, [handleOpenLive, muteMicWithCue, openMicWithCue]);
+
+  const handleToggleHomeMic = useCallback(async () => {
+    unlockAudio();
+    if (!isOnRef.current) {
+      await handleTogglePower();
+      if (isOnRef.current) {
+        isPausedRef.current = false;
+        manualMicPausedRef.current = false;
+        micOpenRef.current = true;
+        setIsMicOpen(true);
+        updateStatus("listening");
+        resumeUnlimitedListeningRef.current();
+      }
+      return;
+    }
+    if (micOpenRef.current) {
+      muteMicWithCue();
+      return;
+    }
+    manualMicPausedRef.current = false;
+    openMicWithCue();
+    resumeUnlimitedListeningRef.current();
+  }, [handleTogglePower, muteMicWithCue, openMicWithCue, unlockAudio, updateStatus]);
+
   const handleReplayVoice = useCallback(
     (text: string, emotion?: VoiceEmotion) => {
       unlockAudio();
@@ -3353,6 +3404,8 @@ export default function App() {
         headers: { Authorization: `Bearer ${token}` },
       }).catch(() => {});
     }
+    setIsLiveOpen(false);
+    setIsSettingsOpen(false);
     clearLocalSessionState();
     void refreshAuthStatus();
   }, [clearLocalSessionState, clearStreamingDraft, refreshAuthStatus, stopListening, stopSpeechOutput]);
@@ -3385,73 +3438,22 @@ export default function App() {
   }
 
   return (
-    <div className="relative min-h-dvh flex flex-col text-[#F0F3F8] transition-colors duration-500">
-      <EdgeRgbVisualizer
-        isOn={isOn}
-        status={status}
-        isLowPowerActive={isLowPowerActive}
-        energyRef={visualizerEnergyRef}
-      />
+    <div className="relative min-h-dvh bg-black text-[#f4f4f5]">
+      {/* Single small round Settings button in top-right corner */}
+      {!isSettingsOpen && !isLiveOpen && (
+        <button
+          type="button"
+          onClick={() => setIsSettingsOpen(true)}
+          aria-label="Open Settings"
+          title="Settings"
+          className="fixed top-3 right-3 z-30 w-10 h-10 rounded-full bg-[#171717] hover:bg-[#242424] border border-white/12 text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer"
+        >
+          <Settings className="w-[18px] h-[18px]" />
+        </button>
+      )}
 
-      <header className="sticky top-0 z-30 liquid-glass-bar liquid-line-b transition-colors duration-500">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              setActiveTab("assistant");
-            }}
-            className="flex items-center gap-2.5 whitespace-nowrap shrink-0"
-          >
-            <img
-              src="/assets/aistudio/file_000000005c3c8211b29a482b44fe5cc5_9bf867b7.png"
-              alt="P.I Logo"
-              className="w-9 h-9 rounded-full object-cover ring-1 ring-emerald-400/35 shadow-sm shrink-0"
-            />
-            <div className="flex items-baseline gap-2">
-              <span className="font-display text-xl font-bold tracking-tight text-white">
-                P.I
-              </span>
-              <span className="hidden sm:inline text-xs text-slate-400">
-                Personal Intelligence · &quot;P&quot;
-              </span>
-            </div>
-          </a>
-
-          <nav
-            aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-6 text-sm font-medium"
-          >
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeTab === item.id
-                    ? "text-white underline underline-offset-8 decoration-[var(--hud-accent)] decoration-2"
-                    : "text-slate-400 hover:text-white"
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
-
-          <div className="shrink-0">
-            <button
-              type="button"
-              onClick={handleResetChat}
-              className="min-h-[40px] px-4 py-1.5 rounded-2xl liquid-glass-btn text-xs font-medium text-slate-100 transition-all whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Clear Chat
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 md:pb-10">
-        {activeTab === "assistant" && (
+      {!isSettingsOpen ? (
+        <main className="relative z-10 w-full min-h-dvh bg-black">
           <AssistantView
             isOn={isOn}
             isMicOpen={isMicOpen}
@@ -3459,129 +3461,100 @@ export default function App() {
             messages={messages}
             streamingMessage={streamingMessage}
             settings={settings}
-            hudPhase={hudPhase}
-            wakeLockActive={wakeLockActive}
-            isListening={isListening}
-            isLowPowerActive={isLowPowerActive}
-            isSlowNetwork={isSlowNetwork}
-            activeTtsEngine={activeTtsEngine}
             heardHint={heardHint}
-            batteryLevel={batteryLevel}
-            isCharging={isCharging}
             errorMsg={errorMsg}
             screenMode={screenMode}
             screenStream={screenStream}
             screenVideoRef={screenVideoRef}
             uploadedScreen={uploadedScreen}
-            onTogglePower={handleTogglePower}
+            onToggleMic={() => void handleToggleHomeMic()}
+            onOpenLive={() => void handleOpenLive()}
             onSendMessage={handleSendMessage}
             onReplayVoice={handleReplayVoice}
             onToggleScreenShare={handleToggleScreenShare}
             onSelectScreenImage={handleSelectScreenImage}
             onClearUploadedScreen={handleClearUploadedScreen}
-            onUpdateSettings={handleUpdateSettings}
             onOpenQrScanner={() => setIsQrScannerOpen(true)}
             attachedDocument={attachedDocument}
             attachedWebpageUrl={attachedWebpageUrl}
-            onSelectDocumentFile={handleSelectDocumentFile}
-            onSetAttachedWebpageUrl={setAttachedWebpageUrl}
-            onClearAttachedExternal={handleClearAttachedExternal}
             userPhoto={userPhoto}
             onSaveUserPhoto={handleSaveUserPhoto}
-            onDeleteUserPhoto={handleDeleteUserPhoto}
           />
-        )}
+        </main>
+      ) : (
+        <SettingsView
+          settings={settings}
+          hudPhase={hudPhase}
+          status={status}
+          elevenLabsAvailable={elevenLabsAvailable}
+          isLowPowerActive={isLowPowerActive}
+          batteryLevel={batteryLevel}
+          isCharging={isCharging}
+          onUpdateSettings={handleUpdateSettings}
+          onAnnounceIncomingMessage={handleAnnounceIncomingMessage}
+          onTestLowBatteryAlert={() => handleTriggerLowBatteryAlert(14)}
+          username={authUser.username}
+          hasApiKey={authUser.hasApiKey}
+          maskedApiKey={authUser.maskedApiKey}
+          onUpdateApiKey={handleUpdateApiKey}
+          onClearMemory={handleClearMemory}
+          onLogout={handleLogout}
+          onResetChat={handleResetChat}
+          onClose={() => {
+            setIsSettingsOpen(false);
+            setActiveTab("assistant");
+          }}
+          memories={memories}
+          onAddMemory={handleAddMemory}
+          onDeleteMemory={handleDeleteMemory}
+          userPhoto={userPhoto}
+          onSaveUserPhoto={handleSaveUserPhoto}
+          onDeleteUserPhoto={handleDeleteUserPhoto}
+          actionLogs={actionLogs}
+          onTriggerApp={handleTriggerApp}
+          customCricketRules={customCricketRules}
+          onAddCustomCricketRule={handleAddCustomCricketRule}
+          onDeleteCustomCricketRule={handleDeleteCustomCricketRule}
+          onPlayVoice={(text) => handleReplayVoice(text, "warm")}
+          onAskPi={(prompt) => {
+            setIsSettingsOpen(false);
+            setActiveTab("assistant");
+            void handleSendMessage(prompt);
+          }}
+        />
+      )}
 
-        {activeTab === "memory" && (
-          <MemoryVault
-            memories={memories}
-            onAddMemory={handleAddMemory}
-            onDeleteMemory={handleDeleteMemory}
-            userPhoto={userPhoto}
-            onSaveUserPhoto={handleSaveUserPhoto}
-            onDeleteUserPhoto={handleDeleteUserPhoto}
-          />
-        )}
-
-        {activeTab === "apps" && (
-          <PhoneAppsHub
-            actionLogs={actionLogs}
-            onTriggerApp={handleTriggerApp}
-          />
-        )}
-
-        {activeTab === "cricket" && (
-          <CricketRulesHub
-            language={settings.language}
-            customRules={customCricketRules}
-            onAddCustomRule={handleAddCustomCricketRule}
-            onDeleteCustomRule={handleDeleteCustomCricketRule}
-            onPlayVoice={(text) => handleReplayVoice(text, "warm")}
-            onAskPi={(prompt) => {
-              setActiveTab("assistant");
-              void handleSendMessage(prompt);
-            }}
-          />
-        )}
-
-        {activeTab === "settings" && (
-          <SettingsView
-            settings={settings}
-            hudPhase={hudPhase}
-            status={status}
-            elevenLabsAvailable={elevenLabsAvailable}
-            isLowPowerActive={isLowPowerActive}
-            batteryLevel={batteryLevel}
-            isCharging={isCharging}
-            onUpdateSettings={handleUpdateSettings}
-            onAnnounceIncomingMessage={handleAnnounceIncomingMessage}
-            onTestLowBatteryAlert={() => handleTriggerLowBatteryAlert(14)}
-            username={authUser.username}
-            hasApiKey={authUser.hasApiKey}
-            maskedApiKey={authUser.maskedApiKey}
-            onUpdateApiKey={handleUpdateApiKey}
-            onClearMemory={handleClearMemory}
-            onLogout={handleLogout}
-          />
-        )}
-
-        {activeTab === "android" && <AndroidSetupGuide />}
-      </main>
+      {isLiveOpen && (
+        <LiveVoiceScreen
+          isMicOpen={isMicOpen}
+          status={status}
+          settings={settings}
+          heardHint={heardHint}
+          errorMsg={errorMsg}
+          screenMode={screenMode}
+          screenStream={screenStream}
+          screenVideoRef={screenVideoRef}
+          uploadedScreen={uploadedScreen}
+          attachedDocument={attachedDocument}
+          attachedWebpageUrl={attachedWebpageUrl}
+          energyRef={visualizerEnergyRef}
+          userPhoto={userPhoto}
+          onToggleMicMute={handleToggleLiveMicMute}
+          onClose={() => void handleCloseLive()}
+          onSendMessage={handleSendMessage}
+          onToggleScreenShare={handleToggleScreenShare}
+          onSelectScreenImage={handleSelectScreenImage}
+          onClearUploadedScreen={handleClearUploadedScreen}
+          onOpenQrScanner={() => setIsQrScannerOpen(true)}
+          onSaveUserPhoto={handleSaveUserPhoto}
+        />
+      )}
 
       <QrScannerModal
         isOpen={isQrScannerOpen}
         onClose={() => setIsQrScannerOpen(false)}
         onDecoded={(qrText) => void handleQrDecoded(qrText)}
       />
-
-      <nav
-        aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-2.5 left-3 right-3 z-40 rounded-[26px] liquid-glass-bar border border-white/20 px-1.5 transition-colors duration-500"
-      >
-        <div className="grid grid-cols-6 items-center h-14 pb-safe gap-0.5">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`min-h-[44px] flex flex-col items-center justify-center rounded-[18px] transition-all cursor-pointer ${
-                  active
-                    ? "bg-white/14 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)] text-[var(--hud-accent-text)]"
-                    : "text-slate-300 hover:text-white"
-                }`}
-              >
-                <Icon className="w-5 h-5" />
-                <span className="text-[11px] font-medium tracking-tight mt-0.5 whitespace-nowrap">
-                  {item.shortLabel ?? item.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
     </div>
   );
 }

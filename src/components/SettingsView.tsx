@@ -1,14 +1,40 @@
 import { useEffect, useRef, useState } from "react";
-import { ExternalLink, Eye, EyeOff, KeyRound, LogOut, Trash2, User } from "lucide-react";
+import {
+  ArrowLeft,
+  Brain,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
+  LogOut,
+  MessageSquareOff,
+  ShieldCheck,
+  SlidersHorizontal,
+  Smartphone,
+  Trash2,
+  Trophy,
+  User,
+} from "lucide-react";
+import { MemoryVault } from "./MemoryVault";
+import { PhoneAppsHub } from "./PhoneAppsHub";
+import { CricketRulesHub } from "./CricketRulesHub";
+import { AndroidSetupGuide } from "./AndroidSetupGuide";
 import { HUD_PALETTE_META } from "../utils/hudTheme";
 import type {
+  CustomCricketRule,
   HudPaletteMode,
   HudPalettePhase,
   LowPowerMode,
   MaleVoiceName,
+  MemoryCategory,
+  MemoryItem,
   PeeSettings,
   PeeStatus,
+  PhoneAction,
+  UserIdentityPhoto,
 } from "../types/pee";
+
+export type SettingsSection = "general" | "memory" | "apps" | "cricket" | "android";
 
 interface SettingsViewProps {
   settings: PeeSettings;
@@ -31,7 +57,40 @@ interface SettingsViewProps {
   onUpdateApiKey: (nextKey: string) => Promise<{ ok: boolean; error?: string }>;
   onClearMemory: () => Promise<void>;
   onLogout: () => Promise<void>;
+  onResetChat: () => Promise<void>;
+  onClose: () => void;
+  memories: MemoryItem[];
+  onAddMemory: (fact: string, category: MemoryCategory | "auto") => Promise<void>;
+  onDeleteMemory: (id: string) => Promise<void>;
+  userPhoto: UserIdentityPhoto | null;
+  onSaveUserPhoto: (file: File, name?: string) => Promise<void>;
+  onDeleteUserPhoto: () => Promise<void>;
+  actionLogs: PhoneAction[];
+  onTriggerApp: (payload: {
+    appName: string;
+    actionType: PhoneAction["actionType"];
+    targetQuery?: string;
+    messageText?: string;
+    summary: string;
+  }) => Promise<void>;
+  customCricketRules: CustomCricketRule[];
+  onAddCustomCricketRule: (payload: {
+    title: string;
+    category: string;
+    details: string;
+  }) => Promise<void>;
+  onDeleteCustomCricketRule: (id: string) => Promise<void>;
+  onPlayVoice: (text: string) => void;
+  onAskPi: (prompt: string) => void;
 }
+
+const SETTINGS_SECTIONS: { id: SettingsSection; label: string; icon: typeof SlidersHorizontal }[] = [
+  { id: "general", label: "General", icon: SlidersHorizontal },
+  { id: "memory", label: "Memory", icon: Brain },
+  { id: "apps", label: "Apps", icon: Smartphone },
+  { id: "cricket", label: "Cricket", icon: Trophy },
+  { id: "android", label: "Android", icon: ShieldCheck },
+];
 
 const MALE_VOICES: { id: MaleVoiceName; label: string }[] = [
   { id: "Fenrir", label: "Fenrir · Warm" },
@@ -84,7 +143,24 @@ export function SettingsView({
   onUpdateApiKey,
   onClearMemory,
   onLogout,
+  onResetChat,
+  onClose,
+  memories,
+  onAddMemory,
+  onDeleteMemory,
+  userPhoto,
+  onSaveUserPhoto,
+  onDeleteUserPhoto,
+  actionLogs,
+  onTriggerApp,
+  customCricketRules,
+  onAddCustomCricketRule,
+  onDeleteCustomCricketRule,
+  onPlayVoice,
+  onAskPi,
 }: SettingsViewProps) {
+  const [section, setSection] = useState<SettingsSection>("general");
+  const [chatClearedNotice, setChatClearedNotice] = useState(false);
   const initialIntensity =
     typeof settings.banterIntensity === "number"
       ? settings.banterIntensity
@@ -155,18 +231,98 @@ export function SettingsView({
   const banterInfo = getBanterDescriptor(sliderValue);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-2">
-        <h2 className="font-display text-2xl font-semibold text-white">
-          P.I Settings
-        </h2>
-        <p className="text-sm text-slate-400 max-w-2xl">
-          Tune P.I&apos;s male voice, language, banter intensity, HUD time-of-day colors, incoming message alerts, and private account controls for {username}.
-        </p>
+    <div className="min-h-dvh bg-black text-zinc-100">
+      <div className="sticky top-0 z-20 bg-black border-b border-white/10">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[38px] px-3 py-1.5 rounded-full bg-[#171717] hover:bg-[#222222] border border-white/10 text-sm font-medium text-white inline-flex items-center gap-2 cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back</span>
+          </button>
+
+          <h2 className="font-display text-base font-semibold text-white truncate">
+            Settings
+          </h2>
+
+          <button
+            type="button"
+            onClick={() => {
+              void onResetChat().then(() => {
+                setChatClearedNotice(true);
+                window.setTimeout(() => setChatClearedNotice(false), 2500);
+              });
+            }}
+            className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-[#171717] hover:bg-[#222222] border border-white/10 text-xs font-medium text-zinc-100 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <MessageSquareOff className="w-3.5 h-3.5" />
+            <span>{chatClearedNotice ? "Cleared" : "Clear Chat"}</span>
+          </button>
+        </div>
+
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 pb-3 flex items-center gap-1.5 overflow-x-auto">
+          {SETTINGS_SECTIONS.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setSection(item.id)}
+                className={`min-h-[36px] px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  active
+                    ? "bg-[#10b981] text-black font-semibold"
+                    : "bg-[#171717] text-zinc-300 hover:text-white border border-white/10"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-        <section className="p-5 rounded-[26px] liquid-glass space-y-5 transition-colors duration-500">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 pb-12 space-y-6">
+        {section === "memory" && (
+          <MemoryVault
+            memories={memories}
+            onAddMemory={onAddMemory}
+            onDeleteMemory={onDeleteMemory}
+            userPhoto={userPhoto}
+            onSaveUserPhoto={onSaveUserPhoto}
+            onDeleteUserPhoto={onDeleteUserPhoto}
+          />
+        )}
+
+        {section === "apps" && (
+          <PhoneAppsHub
+            actionLogs={actionLogs}
+            onTriggerApp={onTriggerApp}
+          />
+        )}
+
+        {section === "cricket" && (
+          <CricketRulesHub
+            language={settings.language}
+            customRules={customCricketRules}
+            onAddCustomRule={onAddCustomCricketRule}
+            onDeleteCustomRule={onDeleteCustomCricketRule}
+            onPlayVoice={onPlayVoice}
+            onAskPi={(prompt) => {
+              onAskPi(prompt);
+              onClose();
+            }}
+          />
+        )}
+
+        {section === "android" && <AndroidSetupGuide />}
+
+        {section === "general" && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+          <section className="p-5 rounded-[26px] liquid-glass space-y-5 transition-colors duration-500">
           <div>
             <h3 className="text-base font-semibold text-white">
               Personality & Banter
@@ -861,6 +1017,8 @@ export function SettingsView({
             </div>
           </div>
         </section>
+      </div>
+        )}
       </div>
     </div>
   );
