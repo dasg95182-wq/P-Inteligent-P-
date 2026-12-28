@@ -5167,11 +5167,11 @@ async function startServer() {
   const MUTE_COMMAND_RE =
     /\b(mute|shush+|shh+|hush+|quiet|be quiet|shut up|silence|stop talking|stop speaking|pause)\b|म्यूट|चुप(?:\s+हो(?:\s+जाओ?)?)?|शांत(?:\s+हो)?|बोलना\s+बंद|ମ୍ୟୁଟ୍|ଚୁପ୍(?:\s+ହୁଅ)?|ଶାନ୍ତ\s+ହୁଅ|କଥା\s+ବନ୍ଦ/i;
 
-  // Preload instant system cues ("बोल", "ठीक है", "क्या बोल रहा था फिर से बोल") for <15ms playback
+  // Cue audio disabled ("बोल" / "ठीक है" sounds removed); return TTS readiness metadata without synthesizing cues
   app.get("/api/pee/cues", async (req, res) => {
     const userId = req.authUser!.id;
     const store = readUserStore(userId);
-    const { voiceName, language, ttsProvider } = store.settings;
+    const { voiceName, ttsProvider } = store.settings;
     const userKey = getUserGeminiKey(userId);
     if (!userKey && !(ttsProvider === "elevenlabs" && process.env.ELEVENLABS_API_KEY)) {
       return res.status(400).json({
@@ -5189,70 +5189,15 @@ async function startServer() {
       ttsProvider !== "elevenlabs" &&
       !process.env.ELEVENLABS_API_KEY &&
       areAllGeminiTtsOnCooldown(keyHash);
-    if (allGeminiTtsOnCooldown) {
-      return res.json({
-        bol: null,
-        thikHai: null,
-        repeat: null,
-        ttsMode: "device_tts",
-        voiceName,
-        nextRetryAt: getNextGeminiTtsRetryAt(keyHash),
-      });
-    }
-
-    const ttsAi = userKey ? getTtsAiClient(userId) : getTtsAiClient(userId, "elevenlabs-unused");
-    let keyError: string | null = null;
-    const synthSafe = async (phrase: string, emotion: VoiceEmotion) => {
-      try {
-        const audio = await synthesizeMaleVoice(
-          ttsAi,
-          phrase,
-          voiceName,
-          language === "or" ? "hi" : language,
-          ttsProvider,
-          emotion
-        );
-        return audio
-          ? { audioBase64: audio.audioBase64, mimeType: audio.mimeType, provider: audio.provider }
-          : null;
-      } catch (err) {
-        if (isInvalidKeyError(err)) {
-          keyError = "Your Gemini API key is invalid or not working. Please update it in Settings.";
-        }
-        return null;
-      }
-    };
-    const timeoutNull = new Promise<[null, null]>((resolve) =>
-      setTimeout(() => resolve([null, null]), 7000)
-    );
-    const [bol, thikHai] = await Promise.race([
-      Promise.all([
-        synthSafe("बोल", "energetic"),
-        synthSafe("ठीक है", "warm"),
-      ]),
-      timeoutNull,
-    ]);
-    if (keyError && !bol && !thikHai) {
-      return res.status(401).json({
-        bol: null,
-        thikHai: null,
-        repeat: null,
-        ttsMode: "device_tts",
-        voiceName,
-        error: keyError,
-        nextRetryAt: null,
-      });
-    }
-    const resolvedProvider = bol?.provider || thikHai?.provider;
     const ttsMode: "gemini" | "elevenlabs" | "device_tts" =
-      resolvedProvider === "elevenlabs"
+      ttsProvider === "elevenlabs" && process.env.ELEVENLABS_API_KEY
         ? "elevenlabs"
-        : resolvedProvider === "gemini"
-        ? "gemini"
-        : "device_tts";
-    res.json({
-      bol: bol ? { audioBase64: bol.audioBase64, mimeType: bol.mimeType } : null,
-      thikHai: thikHai ? { audioBase64: thikHai.audioBase64, mimeType: thikHai.mimeType } : null,
+        : allGeminiTtsOnCooldown
+        ? "device_tts"
+        : "gemini";
+    return res.json({
+      bol: null,
+      thikHai: null,
       repeat: null,
       ttsMode,
       voiceName,

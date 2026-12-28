@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Settings } from "lucide-react";
+import { Mic, MicOff, Settings } from "lucide-react";
 import { AssistantView } from "./components/AssistantView";
 import { LiveVoiceScreen } from "./components/LiveVoiceScreen";
 import { type EdgeVisualizerState } from "./components/EdgeRgbVisualizer";
@@ -136,6 +136,11 @@ export default function App() {
   const [activeTtsEngine, setActiveTtsEngine] = useState<"gemini" | "device_tts" | "elevenlabs">("gemini");
   const [heardHint, setHeardHint] = useState<string | null>(null);
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
+  const [micPermissionModal, setMicPermissionModal] = useState<{
+    mode: "prompt" | "denied" | "unsupported";
+    target: "home" | "live";
+  } | null>(null);
+  const [requestingMicPerm, setRequestingMicPerm] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const [screenMode, setScreenMode] = useState<"off" | "live" | "hud">("off");
@@ -1933,8 +1938,7 @@ export default function App() {
     setIsMicOpen(false);
     stopListening();
     updateStatus(isOnRef.current ? "idle" : "off");
-    void playInstantCue("thikHai");
-  }, [clearStreamingDraft, playInstantCue, stopListening, stopSpeechOutput, updateStatus]);
+  }, [clearStreamingDraft, stopListening, stopSpeechOutput, updateStatus]);
 
   const openMicWithCue = useCallback(() => {
     isPausedRef.current = false;
@@ -1942,8 +1946,7 @@ export default function App() {
     micOpenRef.current = true;
     setIsMicOpen(true);
     updateStatus("listening");
-    void playInstantCue("bol");
-  }, [playInstantCue, updateStatus]);
+  }, [updateStatus]);
 
   const handleBargeIn = useCallback(() => {
     if (
@@ -2990,6 +2993,134 @@ export default function App() {
     setWakeLockActive(false);
   }, [stopKeepAliveAudio]);
 
+  const checkMicPermissionState = useCallback(async (): Promise<
+    "granted" | "prompt" | "denied" | "unsupported"
+  > => {
+    if (!isSilentMicSupported()) {
+      return "unsupported";
+    }
+    try {
+      if (navigator.permissions && typeof navigator.permissions.query === "function") {
+        const result = await navigator.permissions.query({
+          name: "microphone" as PermissionName,
+        });
+        if (result.state === "granted") return "granted";
+        if (result.state === "denied") return "denied";
+        return "prompt";
+      }
+    } catch {
+      // Some mobile browsers throw when querying microphone permission
+    }
+    return "prompt";
+  }, []);
+
+  const activateMicSession = useCallback(
+    async (openLiveScreen: boolean): Promise<boolean> => {
+      setErrorMsg(null);
+      unlockAudio();
+      stopSpeechOutput();
+      clearStreamingDraft();
+      isPausedRef.current = false;
+      isCuePlayingRef.current = false;
+      utteranceInFlightRef.current = false;
+      manualMicPausedRef.current = false;
+      micBlockedRef.current = false;
+      micRetryCountRef.current = 0;
+      if (streamAbortRef.current) {
+        streamAbortRef.current.abort();
+        streamAbortRef.current = null;
+      }
+
+      if (openLiveScreen) {
+        setIsSettingsOpen(false);
+        setIsLiveOpen(true);
+      }
+
+      micOpenRef.current = true;
+      setIsMicOpen(true);
+      setIsOn(true);
+      isOnRef.current = true;
+      updateStatus("listening");
+
+      startKeepAliveAudio();
+      void acquireBackgroundSession();
+      const started = await startSilentListening();
+      if (!started) {
+        micOpenRef.current = false;
+        setIsMicOpen(false);
+        setIsOn(false);
+        isOnRef.current = false;
+        updateStatus("off");
+        stopKeepAliveAudio();
+        if (micBlockedRef.current) {
+          if (openLiveScreen) setIsLiveOpen(false);
+          setMicPermissionModal({
+            mode: "denied",
+            target: openLiveScreen ? "live" : "home",
+          });
+        } else {
+          setErrorMsg(
+            "Could not start the microphone. Please check your device microphone and try again."
+          );
+        }
+        return false;
+      }
+      return true;
+    },
+    [
+      acquireBackgroundSession,
+      clearStreamingDraft,
+      startKeepAliveAudio,
+      startSilentListening,
+      stopKeepAliveAudio,
+      stopSpeechOutput,
+      unlockAudio,
+      updateStatus,
+    ]
+  );
+
+  const handleGrantMicrophonePermission = useCallback(async () => {
+    const target = micPermissionModal?.target ?? "home";
+    if (!isSilentMicSupported()) {
+      setMicPermissionModal({ mode: "unsupported", target });
+      return;
+    }
+    setRequestingMicPerm(true);
+    setErrorMsg(null);
+    unlockAudio();
+    try {
+      const probeStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: false,
+        },
+      });
+      // Immediately release probe stream so startSilentListening captures cleanly
+      probeStream.getTracks().forEach((track) => track.stop());
+      micBlockedRef.current = false;
+      setMicPermissionModal(null);
+      await activateMicSession(target === "live");
+    } catch (err) {
+      const domErr = err as { name?: string };
+      if (
+        domErr?.name === "NotAllowedError" ||
+        domErr?.name === "PermissionDeniedError" ||
+        domErr?.name === "SecurityError"
+      ) {
+        micBlockedRef.current = true;
+        setMicPermissionModal({ mode: "denied", target });
+      } else {
+        setMicPermissionModal(null);
+        setErrorMsg(
+          "Could not access microphone. Please check your device microphone and try again."
+        );
+      }
+    } finally {
+      setRequestingMicPerm(false);
+    }
+  }, [activateMicSession, micPermissionModal, unlockAudio]);
+
   const handleTogglePower = useCallback(async () => {
     setErrorMsg(null);
 
@@ -3013,67 +3144,30 @@ export default function App() {
       return;
     }
 
-    // Start mic immediately and listen continuously (no wake word required)
-    unlockAudio();
-    stopSpeechOutput();
-    clearStreamingDraft();
-    isPausedRef.current = false;
-    isCuePlayingRef.current = false;
-    utteranceInFlightRef.current = false;
-    manualMicPausedRef.current = false;
-    micBlockedRef.current = false;
-    micRetryCountRef.current = 0;
-    if (streamAbortRef.current) {
-      streamAbortRef.current.abort();
-      streamAbortRef.current = null;
-    }
-
-    micOpenRef.current = true;
-    setIsMicOpen(true);
-    setIsOn(true);
-    isOnRef.current = true;
-    updateStatus("listening");
-
-    startKeepAliveAudio();
-    void acquireBackgroundSession();
-    void preloadVoiceCues();
-    const started = await startSilentListening();
-    if (!started && micBlockedRef.current) {
-      micOpenRef.current = false;
-      setIsMicOpen(false);
-      updateStatus("idle");
-      setErrorMsg("Microphone permission is blocked. Enable mic access in browser settings to use voice.");
-    }
+    await activateMicSession(false);
   }, [
-    acquireBackgroundSession,
+    activateMicSession,
     clearStreamingDraft,
     isOn,
-    preloadVoiceCues,
     releaseBackgroundSession,
-    startKeepAliveAudio,
-    startSilentListening,
     stopListening,
     stopSpeechOutput,
-    unlockAudio,
     updateStatus,
   ]);
 
   const handleOpenLive = useCallback(async () => {
     setIsSettingsOpen(false);
-    setIsLiveOpen(true);
-    unlockAudio();
-    if (!isOnRef.current) {
-      await handleTogglePower();
+    setErrorMsg(null);
+    const perm = await checkMicPermissionState();
+    if (perm === "granted") {
+      await activateMicSession(true);
+      return;
     }
-    if (isOnRef.current) {
-      isPausedRef.current = false;
-      manualMicPausedRef.current = false;
-      micOpenRef.current = true;
-      setIsMicOpen(true);
-      updateStatus("listening");
-      resumeUnlimitedListeningRef.current();
-    }
-  }, [handleTogglePower, unlockAudio, updateStatus]);
+    setMicPermissionModal({
+      mode: perm === "unsupported" ? "unsupported" : perm === "denied" ? "denied" : "prompt",
+      target: "live",
+    });
+  }, [activateMicSession, checkMicPermissionState]);
 
   const handleCloseLive = useCallback(async () => {
     setIsLiveOpen(false);
@@ -3087,37 +3181,47 @@ export default function App() {
       muteMicWithCue();
       return;
     }
-    if (!isOnRef.current) {
-      void handleOpenLive();
-      return;
-    }
-    manualMicPausedRef.current = false;
-    openMicWithCue();
-    resumeUnlimitedListeningRef.current();
-  }, [handleOpenLive, muteMicWithCue, openMicWithCue]);
+    void checkMicPermissionState().then((perm) => {
+      if (perm !== "granted") {
+        setMicPermissionModal({
+          mode: perm === "unsupported" ? "unsupported" : perm === "denied" ? "denied" : "prompt",
+          target: "live",
+        });
+        return;
+      }
+      if (!isOnRef.current) {
+        void activateMicSession(true);
+        return;
+      }
+      manualMicPausedRef.current = false;
+      openMicWithCue();
+      resumeUnlimitedListeningRef.current();
+    });
+  }, [activateMicSession, checkMicPermissionState, muteMicWithCue, openMicWithCue]);
 
   const handleToggleHomeMic = useCallback(async () => {
-    unlockAudio();
-    if (!isOnRef.current) {
-      await handleTogglePower();
-      if (isOnRef.current) {
-        isPausedRef.current = false;
-        manualMicPausedRef.current = false;
-        micOpenRef.current = true;
-        setIsMicOpen(true);
-        updateStatus("listening");
-        resumeUnlimitedListeningRef.current();
-      }
-      return;
-    }
-    if (micOpenRef.current) {
+    if (isOnRef.current && micOpenRef.current) {
       muteMicWithCue();
       return;
     }
-    manualMicPausedRef.current = false;
-    openMicWithCue();
-    resumeUnlimitedListeningRef.current();
-  }, [handleTogglePower, muteMicWithCue, openMicWithCue, unlockAudio, updateStatus]);
+    setErrorMsg(null);
+    const perm = await checkMicPermissionState();
+    if (perm === "granted") {
+      if (!isOnRef.current) {
+        await activateMicSession(false);
+        return;
+      }
+      unlockAudio();
+      manualMicPausedRef.current = false;
+      openMicWithCue();
+      resumeUnlimitedListeningRef.current();
+      return;
+    }
+    setMicPermissionModal({
+      mode: perm === "unsupported" ? "unsupported" : perm === "denied" ? "denied" : "prompt",
+      target: "home",
+    });
+  }, [activateMicSession, checkMicPermissionState, muteMicWithCue, openMicWithCue, unlockAudio]);
 
   const handleReplayVoice = useCallback(
     (text: string, emotion?: VoiceEmotion) => {
@@ -3460,6 +3564,71 @@ export default function App() {
         onClose={() => setIsQrScannerOpen(false)}
         onDecoded={(qrText) => void handleQrDecoded(qrText)}
       />
+
+      {micPermissionModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mic-permission-title"
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-sm rounded-[24px] bg-[#111111] border border-white/12 p-6 text-center space-y-5">
+            <div className="mx-auto w-14 h-14 rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-400">
+              {micPermissionModal.mode === "denied" ||
+              micPermissionModal.mode === "unsupported" ? (
+                <MicOff className="w-6 h-6" />
+              ) : (
+                <Mic className="w-6 h-6" />
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <h2
+                id="mic-permission-title"
+                className="font-display text-lg font-semibold text-white"
+              >
+                {micPermissionModal.mode === "denied"
+                  ? "Microphone Blocked"
+                  : micPermissionModal.mode === "unsupported"
+                  ? "Microphone Not Available"
+                  : "Microphone Permission"}
+              </h2>
+              <p className="text-sm text-zinc-300 leading-relaxed">
+                {micPermissionModal.mode === "denied"
+                  ? "Microphone access is blocked. Tap the lock or settings icon in your browser bar, set Microphone to Allow, then tap Try Again."
+                  : micPermissionModal.mode === "unsupported"
+                  ? "This browser does not support microphone capture. Please use Chrome or Safari over HTTPS."
+                  : "Allow microphone access so Philos can listen to your voice when you tap Mic or Live."}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={requestingMicPerm}
+                onClick={() => setMicPermissionModal(null)}
+                className="flex-1 min-h-[44px] px-4 py-2 rounded-full bg-[#1c1c1e] hover:bg-[#27272a] border border-white/12 text-sm font-medium text-zinc-200 cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              {micPermissionModal.mode !== "unsupported" && (
+                <button
+                  type="button"
+                  disabled={requestingMicPerm}
+                  onClick={() => void handleGrantMicrophonePermission()}
+                  className="flex-1 min-h-[44px] px-4 py-2 rounded-full bg-[#10b981] hover:bg-[#34d399] text-sm font-semibold text-black cursor-pointer disabled:opacity-60"
+                >
+                  {requestingMicPerm
+                    ? "Requesting..."
+                    : micPermissionModal.mode === "denied"
+                    ? "Try Again"
+                    : "Allow Mic"}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
