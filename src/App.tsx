@@ -10,10 +10,13 @@ import { AuthScreen, type AuthUser } from "./components/AuthScreen";
 import { HUD_PALETTE_META, resolveHudPalettePhase } from "./utils/hudTheme";
 import {
   acquireMicrophoneStream,
+  detectMicBlockReason,
   hasHumanSpeech,
+  isEmbeddedInIframe,
   isSilentMicSupported,
   startSilentMicListener,
   uint8ArrayToBase64,
+  type MicBlockReason,
   type SilentMicController,
   type SilentMicUtterance,
 } from "./utils/silentMic";
@@ -140,8 +143,10 @@ export default function App() {
   const [micPermissionModal, setMicPermissionModal] = useState<{
     mode: "prompt" | "denied" | "unsupported";
     target: "home" | "live";
+    reason?: MicBlockReason;
   } | null>(null);
   const [requestingMicPerm, setRequestingMicPerm] = useState(false);
+  const [copiedAppLink, setCopiedAppLink] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const [screenMode, setScreenMode] = useState<"off" | "live" | "hud">("off");
@@ -3107,6 +3112,7 @@ export default function App() {
           setMicPermissionModal({
             mode: "denied",
             target: openLiveScreen ? "live" : "home",
+            reason: detectMicBlockReason(),
           });
         } else {
           setErrorMsg(
@@ -3134,6 +3140,71 @@ export default function App() {
     ]
   );
 
+  // Sync automatically if the user changes Microphone from Block -> Allow in browser settings
+  useEffect(() => {
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.permissions ||
+      typeof navigator.permissions.query !== "function"
+    ) {
+      return;
+    }
+    let permStatus: PermissionStatus | null = null;
+    let cancelled = false;
+    const handlePermChange = () => {
+      if (!permStatus) return;
+      if (permStatus.state === "granted") {
+        micBlockedRef.current = false;
+        setMicPermissionModal((prev) =>
+          prev?.mode === "denied" ? { mode: "prompt", target: prev.target } : prev
+        );
+      } else if (permStatus.state === "prompt") {
+        micBlockedRef.current = false;
+        setMicPermissionModal((prev) =>
+          prev?.mode === "denied" ? { mode: "prompt", target: prev.target } : prev
+        );
+      }
+    };
+    void navigator.permissions
+      .query({ name: "microphone" as PermissionName })
+      .then((res) => {
+        if (cancelled) return;
+        permStatus = res;
+        permStatus.addEventListener?.("change", handlePermChange);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      permStatus?.removeEventListener?.("change", handlePermChange);
+    };
+  }, []);
+
+  const handleCopyAppLink = useCallback(async () => {
+    if (typeof window === "undefined") return;
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedAppLink(true);
+      window.setTimeout(() => setCopiedAppLink(false), 2000);
+    } catch {
+      // Fallback for restricted WebViews
+      try {
+        const input = document.createElement("textarea");
+        input.value = window.location.href;
+        input.setAttribute("readonly", "");
+        input.style.position = "fixed";
+        input.style.opacity = "0";
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand("copy");
+        document.body.removeChild(input);
+        setCopiedAppLink(true);
+        window.setTimeout(() => setCopiedAppLink(false), 2000);
+      } catch {
+        // ignore copy errors
+      }
+    }
+  }, []);
+
   const handleGrantMicrophonePermission = useCallback(async () => {
     const target = micPermissionModal?.target ?? "home";
     if (!isSilentMicSupported()) {
@@ -3142,9 +3213,10 @@ export default function App() {
     }
     setRequestingMicPerm(true);
     setErrorMsg(null);
-    unlockAudio();
     try {
+      // Call getUserMedia FIRST inside the click gesture before unlocking AudioContext
       const grantedStream = await acquireMicrophoneStream();
+      unlockAudio();
       // Pass the already-granted MediaStream directly so hardware mic isn't reopened twice
       micBlockedRef.current = false;
       setMicPermissionModal(null);
@@ -3157,7 +3229,11 @@ export default function App() {
         domErr?.name === "SecurityError"
       ) {
         micBlockedRef.current = true;
-        setMicPermissionModal({ mode: "denied", target });
+        setMicPermissionModal({
+          mode: "denied",
+          target,
+          reason: detectMicBlockReason(err),
+        });
       } else if (
         domErr?.name === "NotFoundError" ||
         domErr?.name === "DevicesNotFoundError"
@@ -3220,14 +3296,19 @@ export default function App() {
   const handleOpenLive = useCallback(async () => {
     setIsSettingsOpen(false);
     setErrorMsg(null);
+    if (!isSilentMicSupported()) {
+      setMicPermissionModal({ mode: "unsupported", target: "live" });
+      return;
+    }
     const perm = await checkMicPermissionState();
     if (perm === "granted") {
       await activateMicSession(true);
       return;
     }
     setMicPermissionModal({
-      mode: perm === "unsupported" ? "unsupported" : perm === "denied" ? "denied" : "prompt",
+      mode: perm === "denied" ? "denied" : "prompt",
       target: "live",
+      reason: perm === "denied" ? detectMicBlockReason() : undefined,
     });
   }, [activateMicSession, checkMicPermissionState]);
 
@@ -3243,11 +3324,16 @@ export default function App() {
       muteMicWithCue();
       return;
     }
+    if (!isSilentMicSupported()) {
+      setMicPermissionModal({ mode: "unsupported", target: "live" });
+      return;
+    }
     void checkMicPermissionState().then((perm) => {
       if (perm !== "granted") {
         setMicPermissionModal({
-          mode: perm === "unsupported" ? "unsupported" : perm === "denied" ? "denied" : "prompt",
+          mode: perm === "denied" ? "denied" : "prompt",
           target: "live",
+          reason: perm === "denied" ? detectMicBlockReason() : undefined,
         });
         return;
       }
@@ -3267,6 +3353,10 @@ export default function App() {
       return;
     }
     setErrorMsg(null);
+    if (!isSilentMicSupported()) {
+      setMicPermissionModal({ mode: "unsupported", target: "home" });
+      return;
+    }
     const perm = await checkMicPermissionState();
     if (perm === "granted") {
       if (!isOnRef.current) {
@@ -3280,8 +3370,9 @@ export default function App() {
       return;
     }
     setMicPermissionModal({
-      mode: perm === "unsupported" ? "unsupported" : perm === "denied" ? "denied" : "prompt",
+      mode: perm === "denied" ? "denied" : "prompt",
       target: "home",
+      reason: perm === "denied" ? detectMicBlockReason() : undefined,
     });
   }, [activateMicSession, checkMicPermissionState, muteMicWithCue, openMicWithCue, unlockAudio]);
 
@@ -3650,19 +3741,50 @@ export default function App() {
                 className="font-display text-lg font-semibold text-white"
               >
                 {micPermissionModal.mode === "denied"
-                  ? "Microphone Blocked"
+                  ? micPermissionModal.reason === "in_app" ||
+                    micPermissionModal.reason === "iframe"
+                    ? "Open in Chrome or Safari"
+                    : "Microphone Blocked"
                   : micPermissionModal.mode === "unsupported"
                   ? "Microphone Not Available"
                   : "Microphone Permission"}
               </h2>
               <p className="text-sm text-zinc-300 leading-relaxed">
                 {micPermissionModal.mode === "denied"
-                  ? "Microphone access is blocked. Tap the lock or settings icon in your browser bar, set Microphone to Allow, then tap Try Again."
+                  ? micPermissionModal.reason === "insecure"
+                    ? "Microphone requires a secure HTTPS link. Please open this app using https://."
+                    : micPermissionModal.reason === "in_app"
+                    ? "This built-in app browser blocks the microphone. Tap Copy Link below and open it directly in Chrome or Safari."
+                    : micPermissionModal.reason === "iframe"
+                    ? "This preview window blocks microphone access. Open the app directly in Chrome or Safari, then tap Mic."
+                    : "Microphone access is blocked in your browser. Tap the lock or settings icon in your address bar, set Microphone to Allow, then tap Try Again."
                   : micPermissionModal.mode === "unsupported"
                   ? "This browser does not support microphone capture. Please use Chrome or Safari over HTTPS."
                   : "Allow microphone access so Philos can listen to your voice when you tap Mic or Live."}
               </p>
             </div>
+
+            {micPermissionModal.mode === "denied" && (
+              <div className="flex flex-col gap-2">
+                {isEmbeddedInIframe() && typeof window !== "undefined" && (
+                  <a
+                    href={window.location.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[42px] px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-sm font-medium text-white inline-flex items-center justify-center"
+                  >
+                    Open in New Tab
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleCopyAppLink()}
+                  className="w-full min-h-[42px] px-4 py-2 rounded-full bg-[#1c1c1e] hover:bg-[#27272a] border border-white/12 text-sm font-medium text-emerald-300 cursor-pointer"
+                >
+                  {copiedAppLink ? "Link Copied!" : "Copy App Link"}
+                </button>
+              </div>
+            )}
 
             <div className="flex items-center gap-2.5 pt-1">
               <button

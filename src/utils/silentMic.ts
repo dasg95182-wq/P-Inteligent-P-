@@ -201,6 +201,42 @@ export function encodeMonoWav16k(
   return new Blob([buffer], { type: "audio/wav" });
 }
 
+export type MicBlockReason = "insecure" | "in_app" | "iframe" | "browser_blocked";
+
+export function isEmbeddedInIframe(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function isInAppBrowser(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /FBAN|FBAV|Instagram|WhatsApp|Line\/|Snapchat|Twitter|MicroMessenger|;\s*wv\)/i.test(
+    navigator.userAgent || ""
+  );
+}
+
+export function detectMicBlockReason(err?: unknown): MicBlockReason {
+  if (typeof window !== "undefined" && !window.isSecureContext) {
+    return "insecure";
+  }
+  const msg = String((err as { message?: string } | undefined)?.message || "").toLowerCase();
+  const isPolicyBlock = /policy|disallowed|feature/i.test(msg);
+  if (isInAppBrowser()) {
+    return "in_app";
+  }
+  if (isPolicyBlock) {
+    return "iframe";
+  }
+  if (isEmbeddedInIframe() && (msg.includes("permission") || msg.includes("not allowed") || !msg)) {
+    return "iframe";
+  }
+  return "browser_blocked";
+}
+
 export async function acquireMicrophoneStream(): Promise<MediaStream> {
   try {
     return await navigator.mediaDevices.getUserMedia({
