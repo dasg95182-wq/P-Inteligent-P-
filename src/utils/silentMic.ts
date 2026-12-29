@@ -15,6 +15,7 @@ export interface SilentMicController {
 
 export interface SilentMicOptions {
   audioContext?: AudioContext;
+  existingStream?: MediaStream;
   shouldPauseCapture?: () => boolean;
   isAiSpeaking?: () => boolean;
   onBargeIn?: () => void | Promise<void>;
@@ -200,23 +201,9 @@ export function encodeMonoWav16k(
   return new Blob([buffer], { type: "audio/wav" });
 }
 
-export async function startSilentMicListener(
-  options: SilentMicOptions
-): Promise<SilentMicController | null> {
-  if (!isSilentMicSupported()) {
-    return null;
-  }
-
-  const Ctx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
-  if (!Ctx) return null;
-
-  let stream: MediaStream;
+export async function acquireMicrophoneStream(): Promise<MediaStream> {
   try {
-    // Keep noiseSuppression & echoCancellation active without distorting ambient gain
-    stream = await navigator.mediaDevices.getUserMedia({
+    return await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
@@ -228,15 +215,77 @@ export async function startSilentMicListener(
     if (
       domErr?.name === "NotAllowedError" ||
       domErr?.name === "PermissionDeniedError" ||
-      domErr?.name === "SecurityError"
+      domErr?.name === "SecurityError" ||
+      domErr?.name === "NotFoundError" ||
+      domErr?.name === "DevicesNotFoundError"
     ) {
-      options.onPermissionDenied?.();
-    } else {
-      options.onError?.(
-        err instanceof Error ? err : new Error("Microphone capture failed.")
-      );
+      throw err;
     }
+    // Retry with minimal constraint for devices/browsers that reject strict audio flags
+    return await navigator.mediaDevices.getUserMedia({ audio: true });
+  }
+}
+
+export async function startSilentMicListener(
+  options: SilentMicOptions
+): Promise<SilentMicController | null> {
+  const hasLiveExisting = Boolean(
+    options.existingStream &&
+      options.existingStream.getAudioTracks().some((t) => t.readyState === "live")
+  );
+  if (!isSilentMicSupported()) {
+    if (hasLiveExisting) {
+      options.existingStream?.getTracks().forEach((t) => t.stop());
+    }
+    options.onError?.(new Error("Microphone is not supported in this browser."));
     return null;
+  }
+
+  const Ctx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext })
+      .webkitAudioContext;
+  if (!Ctx) {
+    if (hasLiveExisting) {
+      options.existingStream?.getTracks().forEach((t) => t.stop());
+    }
+    options.onError?.(new Error("Audio engine is not supported in this browser."));
+    return null;
+  }
+
+  let stream: MediaStream;
+  if (hasLiveExisting && options.existingStream) {
+    stream = options.existingStream;
+  } else {
+    try {
+      stream = await acquireMicrophoneStream();
+    } catch (err) {
+      const domErr = err as { name?: string };
+      if (
+        domErr?.name === "NotAllowedError" ||
+        domErr?.name === "PermissionDeniedError" ||
+        domErr?.name === "SecurityError"
+      ) {
+        options.onPermissionDenied?.();
+      } else if (
+        domErr?.name === "NotFoundError" ||
+        domErr?.name === "DevicesNotFoundError"
+      ) {
+        options.onError?.(new Error("No microphone found on this device."));
+      } else if (
+        domErr?.name === "NotReadableError" ||
+        domErr?.name === "TrackStartError"
+      ) {
+        options.onError?.(
+          new Error("Microphone is busy in another app. Close it and try again.")
+        );
+      } else {
+        options.onError?.(
+          err instanceof Error ? err : new Error("Microphone capture failed.")
+        );
+      }
+      return null;
+    }
   }
 
   let ctx: AudioContext;
@@ -245,7 +294,11 @@ export async function startSilentMicListener(
     if (options.audioContext && options.audioContext.state !== "closed") {
       ctx = options.audioContext;
     } else {
-      ctx = new Ctx({ latencyHint: "interactive" });
+      try {
+        ctx = new Ctx({ latencyHint: "interactive" });
+      } catch {
+        ctx = new Ctx();
+      }
       ownsContext = true;
     }
     if (ctx.state === "suspended") {
@@ -284,6 +337,9 @@ export async function startSilentMicListener(
     if (ownsContext) {
       void ctx.close().catch(() => undefined);
     }
+    options.onError?.(
+      new Error("Live microphone processing is not supported in this browser.")
+    );
     return null;
   }
 

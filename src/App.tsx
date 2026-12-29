@@ -9,6 +9,7 @@ import { ServerWakeScreen, type ServerWakeState } from "./components/ServerWakeS
 import { AuthScreen, type AuthUser } from "./components/AuthScreen";
 import { HUD_PALETTE_META, resolveHudPalettePhase } from "./utils/hudTheme";
 import {
+  acquireMicrophoneStream,
   hasHumanSpeech,
   isSilentMicSupported,
   startSilentMicListener,
@@ -183,6 +184,8 @@ export default function App() {
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const silentMicRef = useRef<SilentMicController | null>(null);
   const silentMicSeqRef = useRef(0);
+  const silentMicStartPromiseRef = useRef<Promise<boolean> | null>(null);
+  const lastMicErrorRef = useRef<string | null>(null);
   const utteranceInFlightRef = useRef(false);
   const isCuePlayingRef = useRef(false);
   const cueGuardUntilRef = useRef(0);
@@ -1824,6 +1827,7 @@ export default function App() {
 
   const stopListening = useCallback(() => {
     silentMicSeqRef.current += 1;
+    silentMicStartPromiseRef.current = null;
     if (micRestartTimerRef.current !== null) {
       window.clearTimeout(micRestartTimerRef.current);
       micRestartTimerRef.current = null;
@@ -2765,90 +2769,134 @@ export default function App() {
   );
 
   // Silent Web Audio listener: zero Android/browser tone; stays active even when screen turns off
-  const startSilentListening = useCallback(async (): Promise<boolean> => {
-    if (!isOnRef.current || !micOpenRef.current || !isSilentMicSupported() || micBlockedRef.current) {
-      return false;
-    }
-    if (silentMicRef.current?.isActive()) {
-      void silentMicRef.current.resume();
-      setIsListening(true);
-      updateStatus("listening");
-      return true;
-    }
-
-    const mySeq = ++silentMicSeqRef.current;
-    const sharedCtx = ensureAudioContext() ?? undefined;
-    const controller = await startSilentMicListener({
-      audioContext: sharedCtx,
-      shouldPauseCapture: () =>
-        !isOnRef.current ||
-        !micOpenRef.current ||
-        utteranceInFlightRef.current ||
-        isCuePlayingRef.current ||
-        Date.now() < cueGuardUntilRef.current,
-      isAiSpeaking: () =>
-        isOnRef.current &&
-        micOpenRef.current &&
-        !isCuePlayingRef.current &&
-        Date.now() >= cueGuardUntilRef.current &&
-        isAudioPlayingNow(),
-      onBargeIn: () => handleBargeIn(),
-      onUtterance: (utterance) => processSilentUtterance(utterance),
-      onAudioLevel: (level, bands) => {
-        if (!isAudioPlayingNow() && statusRef.current !== "speaking") {
-          visualizerEnergyRef.current = {
-            level,
-            bands,
-            source: level > 0.025 ? "mic" : "idle",
-          };
+  const startSilentListening = useCallback(
+    async (existingStream?: MediaStream): Promise<boolean> => {
+      const stopUnusedStream = () => {
+        if (existingStream) {
+          existingStream.getTracks().forEach((t) => t.stop());
         }
-      },
-      onPermissionDenied: () => {
-        micBlockedRef.current = true;
-        silentMicRef.current = null;
-        setIsListening(false);
-      },
-      onError: () => {
-        silentMicRef.current = null;
-        setIsListening(false);
-        if (isOnRef.current && micOpenRef.current && !manualMicPausedRef.current && !micBlockedRef.current) {
-          const delayMs = Math.min(2500, 450 * Math.pow(2, micRetryCountRef.current));
-          micRetryCountRef.current = Math.min(3, micRetryCountRef.current + 1);
-          if (micRestartTimerRef.current !== null) {
-            window.clearTimeout(micRestartTimerRef.current);
+      };
+
+      if (!isOnRef.current || !micOpenRef.current || !isSilentMicSupported() || micBlockedRef.current) {
+        stopUnusedStream();
+        return false;
+      }
+      if (silentMicRef.current?.isActive()) {
+        stopUnusedStream();
+        void silentMicRef.current.resume();
+        setIsListening(true);
+        updateStatus("listening");
+        return true;
+      }
+
+      // Deduplicate concurrent callers (e.g. activateMicSession + React useEffect)
+      // so a second call never cancels the in-flight getUserMedia request.
+      if (silentMicStartPromiseRef.current) {
+        stopUnusedStream();
+        return silentMicStartPromiseRef.current;
+      }
+
+      lastMicErrorRef.current = null;
+      const mySeq = ++silentMicSeqRef.current;
+      const sharedCtx = ensureAudioContext() ?? undefined;
+
+      const startPromise = (async (): Promise<boolean> => {
+        try {
+          const controller = await startSilentMicListener({
+            audioContext: sharedCtx,
+            existingStream,
+            shouldPauseCapture: () =>
+              !isOnRef.current ||
+              !micOpenRef.current ||
+              utteranceInFlightRef.current ||
+              isCuePlayingRef.current ||
+              Date.now() < cueGuardUntilRef.current,
+            isAiSpeaking: () =>
+              isOnRef.current &&
+              micOpenRef.current &&
+              !isCuePlayingRef.current &&
+              Date.now() >= cueGuardUntilRef.current &&
+              isAudioPlayingNow(),
+            onBargeIn: () => handleBargeIn(),
+            onUtterance: (utterance) => processSilentUtterance(utterance),
+            onAudioLevel: (level, bands) => {
+              if (!isAudioPlayingNow() && statusRef.current !== "speaking") {
+                visualizerEnergyRef.current = {
+                  level,
+                  bands,
+                  source: level > 0.025 ? "mic" : "idle",
+                };
+              }
+            },
+            onPermissionDenied: () => {
+              micBlockedRef.current = true;
+              silentMicRef.current = null;
+              setIsListening(false);
+            },
+            onError: (err) => {
+              lastMicErrorRef.current = err?.message || null;
+              silentMicRef.current = null;
+              setIsListening(false);
+              if (
+                isOnRef.current &&
+                micOpenRef.current &&
+                !manualMicPausedRef.current &&
+                !micBlockedRef.current
+              ) {
+                const delayMs = Math.min(2500, 450 * Math.pow(2, micRetryCountRef.current));
+                micRetryCountRef.current = Math.min(3, micRetryCountRef.current + 1);
+                if (micRestartTimerRef.current !== null) {
+                  window.clearTimeout(micRestartTimerRef.current);
+                }
+                micRestartTimerRef.current = window.setTimeout(() => {
+                  micRestartTimerRef.current = null;
+                  if (
+                    isOnRef.current &&
+                    micOpenRef.current &&
+                    !manualMicPausedRef.current &&
+                    !micBlockedRef.current
+                  ) {
+                    void startSilentListening();
+                  }
+                }, delayMs);
+              }
+            },
+          });
+
+          if (silentMicSeqRef.current !== mySeq || !isOnRef.current || !micOpenRef.current) {
+            controller?.stop();
+            return false;
           }
-          micRestartTimerRef.current = window.setTimeout(() => {
-            micRestartTimerRef.current = null;
-            if (isOnRef.current && micOpenRef.current && !manualMicPausedRef.current && !micBlockedRef.current) {
-              void startSilentListening();
-            }
-          }, delayMs);
+
+          if (!controller) {
+            setIsListening(false);
+            return false;
+          }
+
+          micRetryCountRef.current = 0;
+          lastMicErrorRef.current = null;
+          silentMicRef.current = controller;
+          setIsListening(true);
+          updateStatus(micOpenRef.current ? "listening" : "idle");
+          return true;
+        } finally {
+          if (silentMicSeqRef.current === mySeq) {
+            silentMicStartPromiseRef.current = null;
+          }
         }
-      },
-    });
+      })();
 
-    if (silentMicSeqRef.current !== mySeq || !isOnRef.current) {
-      controller?.stop();
-      return false;
-    }
-
-    if (!controller) {
-      setIsListening(false);
-      return false;
-    }
-
-    micRetryCountRef.current = 0;
-    silentMicRef.current = controller;
-    setIsListening(true);
-    updateStatus(micOpenRef.current ? "listening" : "idle");
-    return true;
-  }, [
-    ensureAudioContext,
-    handleBargeIn,
-    isAudioPlayingNow,
-    processSilentUtterance,
-    updateStatus,
-  ]);
+      silentMicStartPromiseRef.current = startPromise;
+      return startPromise;
+    },
+    [
+      ensureAudioContext,
+      handleBargeIn,
+      isAudioPlayingNow,
+      processSilentUtterance,
+      updateStatus,
+    ]
+  );
 
   useEffect(() => {
     resumeUnlimitedListeningRef.current = () => {
@@ -3015,8 +3063,9 @@ export default function App() {
   }, []);
 
   const activateMicSession = useCallback(
-    async (openLiveScreen: boolean): Promise<boolean> => {
+    async (openLiveScreen: boolean, existingStream?: MediaStream): Promise<boolean> => {
       setErrorMsg(null);
+      lastMicErrorRef.current = null;
       unlockAudio();
       stopSpeechOutput();
       clearStreamingDraft();
@@ -3037,34 +3086,40 @@ export default function App() {
       }
 
       micOpenRef.current = true;
-      setIsMicOpen(true);
-      setIsOn(true);
       isOnRef.current = true;
-      updateStatus("listening");
-
       startKeepAliveAudio();
       void acquireBackgroundSession();
-      const started = await startSilentListening();
+
+      const started = await startSilentListening(existingStream);
       if (!started) {
+        if (micRestartTimerRef.current !== null) {
+          window.clearTimeout(micRestartTimerRef.current);
+          micRestartTimerRef.current = null;
+        }
         micOpenRef.current = false;
         setIsMicOpen(false);
         setIsOn(false);
         isOnRef.current = false;
         updateStatus("off");
         stopKeepAliveAudio();
+        if (openLiveScreen) setIsLiveOpen(false);
         if (micBlockedRef.current) {
-          if (openLiveScreen) setIsLiveOpen(false);
           setMicPermissionModal({
             mode: "denied",
             target: openLiveScreen ? "live" : "home",
           });
         } else {
           setErrorMsg(
-            "Could not start the microphone. Please check your device microphone and try again."
+            lastMicErrorRef.current ||
+              "Could not start the microphone. Please check your device microphone and try again."
           );
         }
         return false;
       }
+
+      setIsMicOpen(true);
+      setIsOn(true);
+      updateStatus("listening");
       return true;
     },
     [
@@ -3089,18 +3144,11 @@ export default function App() {
     setErrorMsg(null);
     unlockAudio();
     try {
-      const probeStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: false,
-        },
-      });
-      // Immediately release probe stream so startSilentListening captures cleanly
-      probeStream.getTracks().forEach((track) => track.stop());
+      const grantedStream = await acquireMicrophoneStream();
+      // Pass the already-granted MediaStream directly so hardware mic isn't reopened twice
       micBlockedRef.current = false;
       setMicPermissionModal(null);
-      await activateMicSession(target === "live");
+      await activateMicSession(target === "live", grantedStream);
     } catch (err) {
       const domErr = err as { name?: string };
       if (
@@ -3110,6 +3158,20 @@ export default function App() {
       ) {
         micBlockedRef.current = true;
         setMicPermissionModal({ mode: "denied", target });
+      } else if (
+        domErr?.name === "NotFoundError" ||
+        domErr?.name === "DevicesNotFoundError"
+      ) {
+        setMicPermissionModal(null);
+        setErrorMsg("No microphone found on this device.");
+      } else if (
+        domErr?.name === "NotReadableError" ||
+        domErr?.name === "TrackStartError"
+      ) {
+        setMicPermissionModal(null);
+        setErrorMsg(
+          "Microphone is busy in another app. Close it and try again."
+        );
       } else {
         setMicPermissionModal(null);
         setErrorMsg(
