@@ -623,8 +623,8 @@ export async function startSilentMicListener(
     }
 
     const utteranceMs = (utteranceSamples / sampleRate) * 1000;
-    const requiredSilenceMs = 460;
-    const minUtteranceMs = 300;
+    const requiredSilenceMs = 360;
+    const minUtteranceMs = 260;
     if ((silenceMs >= requiredSilenceMs && utteranceMs >= minUtteranceMs) || utteranceMs >= 12000) {
       commitUtterance(sustainThreshold);
     }

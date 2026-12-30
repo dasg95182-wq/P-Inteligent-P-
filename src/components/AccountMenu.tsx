@@ -8,13 +8,20 @@ import {
   LogOut,
   MessageSquareOff,
   MoreVertical,
+  Pencil,
   Trash2,
+  UserRound,
 } from "lucide-react";
 
 interface AccountMenuProps {
   username: string;
   hasApiKey: boolean;
   maskedApiKey: string;
+  onUpdateProfile: (payload: {
+    username?: string;
+    currentPassword?: string;
+    newPassword?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   onUpdateApiKey: (nextKey: string) => Promise<{ ok: boolean; error?: string }>;
   onResetChat: () => Promise<void>;
   onClearMemory: () => Promise<void>;
@@ -25,15 +32,26 @@ export function AccountMenu({
   username,
   hasApiKey,
   maskedApiKey,
+  onUpdateProfile,
   onUpdateApiKey,
   onResetChat,
   onClearMemory,
   onLogout,
 }: AccountMenuProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [activeModal, setActiveModal] = useState<"apiKey" | "clearMemory" | null>(
-    null
-  );
+  const [activeModal, setActiveModal] = useState<
+    "profile" | "apiKey" | "clearMemory" | null
+  >(null);
+
+  // Edit profile (username & password) modal state
+  const [draftUsername, setDraftUsername] = useState(username);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileUpdatedNotice, setProfileUpdatedNotice] = useState(false);
 
   // API key modal state
   const [draftApiKey, setDraftApiKey] = useState("");
@@ -50,6 +68,10 @@ export function AccountMenu({
   const [loggingOut, setLoggingOut] = useState(false);
 
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setDraftUsername(username);
+  }, [username]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -81,13 +103,76 @@ export function AccountMenu({
   useEffect(() => {
     if (!activeModal) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !savingKey && !clearingMemory) {
+      if (
+        event.key === "Escape" &&
+        !savingKey &&
+        !clearingMemory &&
+        !savingProfile
+      ) {
         setActiveModal(null);
       }
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [activeModal, clearingMemory, savingKey]);
+  }, [activeModal, clearingMemory, savingKey, savingProfile]);
+
+  const handleOpenProfileModal = () => {
+    setMenuOpen(false);
+    setDraftUsername(username);
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmNewPassword("");
+    setShowPasswords(false);
+    setProfileError(null);
+    setActiveModal("profile");
+  };
+
+  const handleSaveProfile = async () => {
+    const trimmedName = draftUsername.trim();
+    const wantsNameChange = trimmedName !== username;
+    const wantsPasswordChange = newPassword.length > 0;
+
+    if (!wantsNameChange && !wantsPasswordChange) {
+      setProfileError("Change your username or enter a new password.");
+      return;
+    }
+    if (trimmedName.length < 2 || trimmedName.length > 32) {
+      setProfileError("Please pick a username between 2 and 32 characters.");
+      return;
+    }
+    if (wantsPasswordChange) {
+      if (!currentPassword) {
+        setProfileError("Enter your current password to set a new password.");
+        return;
+      }
+      if (newPassword !== confirmNewPassword) {
+        setProfileError("New passwords do not match.");
+        return;
+      }
+    }
+
+    setSavingProfile(true);
+    setProfileError(null);
+    try {
+      const res = await onUpdateProfile({
+        username: wantsNameChange ? trimmedName : undefined,
+        currentPassword: wantsPasswordChange ? currentPassword : undefined,
+        newPassword: wantsPasswordChange ? newPassword : undefined,
+      });
+      if (res.ok) {
+        setCurrentPassword("");
+        setNewPassword("");
+        setConfirmNewPassword("");
+        setActiveModal(null);
+        setProfileUpdatedNotice(true);
+        window.setTimeout(() => setProfileUpdatedNotice(false), 3000);
+      } else {
+        setProfileError(res.error || "Could not update profile.");
+      }
+    } finally {
+      setSavingProfile(false);
+    }
+  };
 
   const handleOpenApiKeyModal = () => {
     setMenuOpen(false);
@@ -187,13 +272,24 @@ export function AccountMenu({
             aria-label="Account menu"
             className="mt-2 w-64 rounded-2xl bg-[#111111] border border-white/12 shadow-2xl overflow-hidden py-1.5"
           >
-            <div className="px-3.5 py-2 border-b border-white/8">
-              <p className="text-[11px] uppercase tracking-wider text-zinc-500">
-                Account
-              </p>
-              <p className="text-sm font-medium text-white truncate">
-                {username}
-              </p>
+            <div className="px-3.5 py-2 border-b border-white/8 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] uppercase tracking-wider text-zinc-500">
+                  Account
+                </p>
+                <p className="text-sm font-medium text-white truncate">
+                  {username}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenProfileModal}
+                aria-label="Edit username and password"
+                title="Edit username & password"
+                className="w-8 h-8 rounded-full bg-white/6 hover:bg-white/14 border border-white/10 text-zinc-300 hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+              </button>
             </div>
 
             <div className="py-1">
@@ -270,15 +366,161 @@ export function AccountMenu({
         )}
       </div>
 
-      {/* Subtle status notice after API key update or memory clear */}
-      {(keyUpdatedNotice || memoryClearedNotice) && (
+      {/* Subtle status notice after profile update, API key update, or memory clear */}
+      {(profileUpdatedNotice || keyUpdatedNotice || memoryClearedNotice) && (
         <div
           role="status"
           className="fixed top-3 left-16 z-30 px-3.5 py-2 rounded-full bg-[#111111] border border-emerald-500/35 text-xs font-medium text-emerald-300 shadow-lg"
         >
-          {keyUpdatedNotice
-            ? "Gemini API key updated"
-            : "Your memory has been cleared"}
+          {profileUpdatedNotice
+            ? `Profile updated (${username})`
+            : keyUpdatedNotice
+              ? "Gemini API key updated"
+              : "Your memory has been cleared"}
+        </div>
+      )}
+
+      {/* Edit Username & Password Modal */}
+      {activeModal === "profile" && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-profile-modal-title"
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-sm rounded-[24px] bg-[#111111] border border-white/12 p-6 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-400 shrink-0">
+                <UserRound className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h2
+                  id="edit-profile-modal-title"
+                  className="font-display text-base font-semibold text-white"
+                >
+                  Edit Account
+                </h2>
+                <p className="text-xs text-zinc-400 truncate">
+                  Change your User ID or password
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <label
+                  htmlFor="edit-username-input"
+                  className="text-xs font-medium text-zinc-300"
+                >
+                  User ID (Name)
+                </label>
+                <input
+                  id="edit-username-input"
+                  type="text"
+                  value={draftUsername}
+                  onChange={(e) => {
+                    setDraftUsername(e.target.value);
+                    if (profileError) setProfileError(null);
+                  }}
+                  placeholder="Enter new username"
+                  autoComplete="username"
+                  maxLength={32}
+                  className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#1a1a1a] border border-white/12 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#10b981]"
+                />
+              </div>
+
+              <div className="pt-2 border-t border-white/8 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-zinc-400">
+                    Change password (optional)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowPasswords((prev) => !prev)}
+                    className="text-[11px] text-zinc-400 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {showPasswords ? (
+                      <>
+                        <EyeOff className="w-3 h-3" />
+                        <span>Hide</span>
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="w-3 h-3" />
+                        <span>Show</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <input
+                  type={showPasswords ? "text" : "password"}
+                  value={currentPassword}
+                  onChange={(e) => {
+                    setCurrentPassword(e.target.value);
+                    if (profileError) setProfileError(null);
+                  }}
+                  placeholder="Current password"
+                  aria-label="Current password"
+                  autoComplete="current-password"
+                  className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#1a1a1a] border border-white/12 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#10b981]"
+                />
+
+                <input
+                  type={showPasswords ? "text" : "password"}
+                  value={newPassword}
+                  onChange={(e) => {
+                    setNewPassword(e.target.value);
+                    if (profileError) setProfileError(null);
+                  }}
+                  placeholder="New password"
+                  aria-label="New password"
+                  autoComplete="new-password"
+                  className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#1a1a1a] border border-white/12 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#10b981]"
+                />
+
+                {newPassword.length > 0 && (
+                  <input
+                    type={showPasswords ? "text" : "password"}
+                    value={confirmNewPassword}
+                    onChange={(e) => {
+                      setConfirmNewPassword(e.target.value);
+                      if (profileError) setProfileError(null);
+                    }}
+                    placeholder="Confirm new password"
+                    aria-label="Confirm new password"
+                    autoComplete="new-password"
+                    className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#1a1a1a] border border-white/12 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#10b981]"
+                  />
+                )}
+              </div>
+
+              {profileError && (
+                <p role="alert" className="text-xs text-rose-300">
+                  {profileError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={savingProfile}
+                onClick={() => setActiveModal(null)}
+                className="flex-1 min-h-[42px] px-4 py-2 rounded-full bg-[#1c1c1e] hover:bg-[#27272a] border border-white/12 text-sm font-medium text-zinc-200 cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingProfile}
+                onClick={() => void handleSaveProfile()}
+                className="flex-1 min-h-[42px] px-4 py-2 rounded-full bg-[#10b981] hover:bg-[#34d399] text-sm font-semibold text-black cursor-pointer disabled:opacity-60"
+              >
+                {savingProfile ? "Saving..." : "Save changes"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

@@ -4,10 +4,14 @@ import {
   useState,
   type FormEvent,
   type RefObject,
+  type TouchEvent,
+  type WheelEvent,
 } from "react";
 import {
   ArrowUp,
   Camera,
+  ChevronDown,
+  ChevronUp,
   ImagePlus,
   Mic,
   MicOff,
@@ -16,15 +20,24 @@ import {
   Plus,
   UserCheck,
   UserPlus,
+  Volume2,
   X,
 } from "lucide-react";
 import type { EdgeVisualizerState } from "./EdgeRgbVisualizer";
-import type { PeeSettings, PeeStatus, UserIdentityPhoto } from "../types/pee";
+import type {
+  ChatMessage,
+  PeeSettings,
+  PeeStatus,
+  UserIdentityPhoto,
+  VoiceEmotion,
+} from "../types/pee";
 
 interface LiveVoiceScreenProps {
   isMicOpen: boolean;
   status: PeeStatus;
   settings: PeeSettings;
+  messages: ChatMessage[];
+  streamingMessage?: ChatMessage | null;
   heardHint?: string | null;
   errorMsg: string | null;
   screenMode: "off" | "live" | "hud";
@@ -42,6 +55,7 @@ interface LiveVoiceScreenProps {
   onToggleMicMute: () => void;
   onClose: () => void;
   onSendMessage: (text: string) => Promise<void>;
+  onReplayVoice?: (text: string, emotion?: VoiceEmotion) => void;
   onToggleScreenShare: () => Promise<void>;
   onSelectScreenImage: (file: File) => void;
   onClearUploadedScreen: () => void;
@@ -49,12 +63,12 @@ interface LiveVoiceScreenProps {
   onSaveUserPhoto?: (file: File, name?: string) => Promise<void>;
 }
 
-const BAR_COUNT = 28;
-
 export function LiveVoiceScreen({
   isMicOpen,
   status,
   settings,
+  messages,
+  streamingMessage = null,
   heardHint = null,
   errorMsg,
   screenMode,
@@ -68,6 +82,7 @@ export function LiveVoiceScreen({
   onToggleMicMute,
   onClose,
   onSendMessage,
+  onReplayVoice,
   onToggleScreenShare,
   onSelectScreenImage,
   onClearUploadedScreen,
@@ -76,25 +91,39 @@ export function LiveVoiceScreen({
 }: LiveVoiceScreenProps) {
   const [inputText, setInputText] = useState("");
   const [isPlusMenuOpen, setIsPlusMenuOpen] = useState(false);
+  const [showTranscript, setShowTranscript] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const plusMenuRef = useRef<HTMLDivElement | null>(null);
   const screenFileInputRef = useRef<HTMLInputElement | null>(null);
   const identityFileInputRef = useRef<HTMLInputElement | null>(null);
+  const transcriptScrollRef = useRef<HTMLDivElement | null>(null);
+  const touchStartYRef = useRef<number | null>(null);
 
   const statusRef = useRef(status);
   const isMicOpenRef = useRef(isMicOpen);
+  const showTranscriptRef = useRef(showTranscript);
   useEffect(() => {
     statusRef.current = status;
   }, [status]);
   useEffect(() => {
     isMicOpenRef.current = isMicOpen;
   }, [isMicOpen]);
+  useEffect(() => {
+    showTranscriptRef.current = showTranscript;
+  }, [showTranscript]);
 
   useEffect(() => {
     if (screenVideoRef.current) {
       screenVideoRef.current.srcObject = screenStream;
     }
   }, [screenStream, screenVideoRef]);
+
+  useEffect(() => {
+    if (showTranscript && transcriptScrollRef.current) {
+      transcriptScrollRef.current.scrollTop =
+        transcriptScrollRef.current.scrollHeight;
+    }
+  }, [messages.length, showTranscript, streamingMessage?.text]);
 
   useEffect(() => {
     if (!isPlusMenuOpen) return;
@@ -119,7 +148,7 @@ export function LiveVoiceScreen({
     };
   }, [isPlusMenuOpen]);
 
-  // Green voice-reactive equalizer sphere canvas loop (runs only while Live screen is mounted)
+  // ChatGPT-style fluid swirling liquid cloud orb canvas loop
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -132,7 +161,6 @@ export function LiveVoiceScreen({
 
     let rafId = 0;
     let smoothLevel = 0;
-    const smoothBands = [0, 0, 0, 0];
     let phase = 0;
     let lastTime = performance.now();
 
@@ -154,7 +182,8 @@ export function LiveVoiceScreen({
       const height = rect.height;
       const cx = width / 2;
       const cy = height / 2;
-      const baseRadius = Math.min(width, height) * 0.3;
+      const compact = showTranscriptRef.current;
+      const baseRadius = Math.min(width, height) * (compact ? 0.42 : 0.37);
 
       ctx.clearRect(0, 0, width, height);
 
@@ -162,204 +191,219 @@ export function LiveVoiceScreen({
       const curStatus = statusRef.current;
       const micActive = isMicOpenRef.current;
       const isSpeaking = curStatus === "speaking" || energy.source === "ai";
-      const isListening = micActive && !isSpeaking && curStatus !== "thinking";
       const isThinking = curStatus === "thinking";
+      const isListening = micActive && !isSpeaking && !isThinking;
+      const muted = !micActive && !isSpeaking && !isThinking;
 
       let targetLevel = 0;
-      const targetBands = [0, 0, 0, 0];
-
       if (isSpeaking) {
         const live = Math.max(0, energy.level);
         const synth = prefersReducedMotion
           ? 0.25
-          : 0.24 +
-            0.2 * Math.abs(Math.sin(phase * 3.1)) +
-            0.14 * Math.abs(Math.sin(phase * 5.7 + 1.1));
-        targetLevel = Math.min(1, Math.max(live * 1.15, synth));
-        for (let i = 0; i < 4; i++) {
-          const b = energy.bands[i] ?? 0;
-          const s = prefersReducedMotion
-            ? 0.28
-            : 0.22 + 0.34 * Math.abs(Math.sin(phase * (2.6 + i * 0.85) + i * 1.2));
-          targetBands[i] = Math.min(1, Math.max(b * 1.25, s));
-        }
+          : 0.28 +
+            0.22 * Math.abs(Math.sin(phase * 2.8)) +
+            0.14 * Math.abs(Math.sin(phase * 4.9 + 0.9));
+        targetLevel = Math.min(1, Math.max(live * 1.25, synth));
       } else if (isListening) {
         const live = Math.max(0, energy.level);
-        const idleBreath = prefersReducedMotion
+        const breath = prefersReducedMotion
           ? 0.08
-          : 0.1 + 0.06 * Math.sin(phase * 1.8);
-        targetLevel = Math.min(1, Math.max(live * 1.35, idleBreath));
-        for (let i = 0; i < 4; i++) {
-          const b = energy.bands[i] ?? 0;
-          const s = prefersReducedMotion
-            ? 0.08
-            : 0.09 + 0.06 * Math.sin(phase * 1.9 + i * 0.9);
-          targetBands[i] = Math.min(1, Math.max(b * 1.4, s));
-        }
+          : 0.08 + 0.06 * Math.sin(phase * 1.6);
+        targetLevel = Math.min(1, Math.max(live * 1.4, breath));
       } else if (isThinking) {
-        targetLevel = prefersReducedMotion ? 0.18 : 0.2 + 0.1 * Math.sin(phase * 3.2);
-        for (let i = 0; i < 4; i++) {
-          targetBands[i] = prefersReducedMotion
-            ? 0.18
-            : 0.18 + 0.16 * Math.sin(phase * 3.6 + i * 0.9);
-        }
+        targetLevel = prefersReducedMotion
+          ? 0.18
+          : 0.22 + 0.1 * Math.sin(phase * 3.0);
       } else {
-        targetLevel = 0.03;
-        for (let i = 0; i < 4; i++) {
-          targetBands[i] = 0.03;
-        }
+        targetLevel = 0.02;
       }
 
-      const lerpFactor = Math.min(1, dt * (targetLevel > smoothLevel ? 14 : 6.5));
+      const lerpFactor = Math.min(1, dt * (targetLevel > smoothLevel ? 11 : 5.5));
       smoothLevel += (targetLevel - smoothLevel) * lerpFactor;
-      for (let i = 0; i < 4; i++) {
-        smoothBands[i] += (targetBands[i] - smoothBands[i]) * lerpFactor;
-      }
 
       if (!prefersReducedMotion) {
-        phase += dt * (isSpeaking ? 2.4 : isThinking ? 1.8 : isListening ? 1.25 : 0.5);
+        phase +=
+          dt * (isSpeaking ? 2.1 : isThinking ? 1.8 : isListening ? 1.0 : 0.35);
       }
 
-      const muted = !micActive && !isSpeaking && !isThinking;
-      const orbScale = 1 + smoothLevel * 0.14;
+      const orbScale = 1 + smoothLevel * (isSpeaking ? 0.11 : 0.065);
       const radius = baseRadius * orbScale;
 
-      // Soft outer green ambient halo (strictly P.I emerald green, no blue)
-      const haloRadius = radius * (1.55 + smoothLevel * 0.35);
-      const halo = ctx.createRadialGradient(cx, cy, radius * 0.45, cx, cy, haloRadius);
-      halo.addColorStop(0, muted ? "rgba(16, 185, 129, 0.12)" : `rgba(16, 185, 129, ${0.26 + smoothLevel * 0.22})`);
-      halo.addColorStop(0.55, muted ? "rgba(5, 150, 105, 0.05)" : `rgba(5, 150, 105, ${0.12 + smoothLevel * 0.1})`);
-      halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+      // Soft delicate outer aura
+      const haloRadius = radius * (1.35 + smoothLevel * 0.2);
+      const halo = ctx.createRadialGradient(
+        cx,
+        cy,
+        radius * 0.55,
+        cx,
+        cy,
+        haloRadius
+      );
+      if (muted) {
+        halo.addColorStop(0, "rgba(16, 185, 129, 0.10)");
+        halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+      } else {
+        halo.addColorStop(
+          0,
+          `rgba(52, 211, 153, ${0.22 + smoothLevel * 0.18})`
+        );
+        halo.addColorStop(
+          0.55,
+          `rgba(16, 185, 129, ${0.08 + smoothLevel * 0.08})`
+        );
+        halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+      }
       ctx.fillStyle = halo;
       ctx.beginPath();
       ctx.arc(cx, cy, haloRadius, 0, Math.PI * 2);
       ctx.fill();
 
-      // Organic outer voice-reactive ring wave
-      if (!muted) {
-        ctx.save();
-        ctx.beginPath();
-        const segments = 96;
-        for (let i = 0; i <= segments; i++) {
-          const angle = (i / segments) * Math.PI * 2;
-          const b0 = smoothBands[0];
-          const b1 = smoothBands[1];
-          const b2 = smoothBands[2];
-          const b3 = smoothBands[3];
-          const wave =
-            Math.sin(angle * 3 + phase * 1.9) * (b0 * 9) +
-            Math.cos(angle * 5 - phase * 2.5) * (b1 * 7) +
-            Math.sin(angle * 7 + phase * 3.1) * (b2 * 5) +
-            Math.cos(angle * 9 - phase * 2.2) * (b3 * 3.5);
-          const rr = radius * 1.07 + wave;
-          const x = cx + Math.cos(angle) * rr;
-          const y = cy + Math.sin(angle) * rr;
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.closePath();
-        ctx.strokeStyle = isSpeaking
-          ? "rgba(110, 231, 183, 0.52)"
-          : "rgba(52, 211, 153, 0.38)";
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Main deformed green sphere silhouette
+      // Clip cleanly to a smooth ChatGPT-style circular orb
       ctx.save();
       ctx.beginPath();
-      const spherePoints = 96;
-      for (let i = 0; i <= spherePoints; i++) {
-        const angle = (i / spherePoints) * Math.PI * 2;
-        const deform =
-          muted
-            ? 0
-            : Math.sin(angle * 3 - phase * 1.6) * (smoothBands[0] * 6.5) +
-              Math.cos(angle * 4 + phase * 2.1) * (smoothBands[1] * 5.2) +
-              Math.sin(angle * 6 - phase * 2.7) * (smoothBands[2] * 3.4);
-        const rr = radius + deform;
-        const x = cx + Math.cos(angle) * rr;
-        const y = cy + Math.sin(angle) * rr;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
       ctx.closePath();
-
-      const sphereGrad = ctx.createRadialGradient(
-        cx - radius * 0.28,
-        cy - radius * 0.32,
-        radius * 0.08,
-        cx,
-        cy,
-        radius * 1.1
-      );
-      if (muted) {
-        sphereGrad.addColorStop(0, "#10b981");
-        sphereGrad.addColorStop(0.45, "#065f46");
-        sphereGrad.addColorStop(1, "#022c22");
-      } else if (isSpeaking) {
-        sphereGrad.addColorStop(0, "#d1fae5");
-        sphereGrad.addColorStop(0.28, "#34d399");
-        sphereGrad.addColorStop(0.68, "#10b981");
-        sphereGrad.addColorStop(1, "#047857");
-      } else {
-        sphereGrad.addColorStop(0, "#a7f3d0");
-        sphereGrad.addColorStop(0.32, "#34d399");
-        sphereGrad.addColorStop(0.72, "#059669");
-        sphereGrad.addColorStop(1, "#064e3b");
-      }
-      ctx.fillStyle = sphereGrad;
-      ctx.fill();
-
-      // Clip inside the green sphere to draw equalizer bars
       ctx.clip();
 
-      // Soft inner shimmer
-      const shimmer = ctx.createRadialGradient(
-        cx,
-        cy + radius * 0.38,
-        radius * 0.05,
-        cx,
-        cy + radius * 0.15,
-        radius * 0.9
+      // Base luminous fluid sphere gradient (deep emerald-teal -> soft mint sky -> bright white sky-top)
+      const bgGrad = ctx.createLinearGradient(
+        cx - radius * 0.5,
+        cy - radius,
+        cx + radius * 0.6,
+        cy + radius
       );
-      shimmer.addColorStop(0, `rgba(255, 255, 255, ${muted ? 0.05 : 0.16 + smoothLevel * 0.18})`);
-      shimmer.addColorStop(1, "rgba(255, 255, 255, 0)");
-      ctx.fillStyle = shimmer;
+      if (muted) {
+        bgGrad.addColorStop(0, "#134e4a");
+        bgGrad.addColorStop(0.55, "#064e3b");
+        bgGrad.addColorStop(1, "#022c22");
+      } else if (isSpeaking) {
+        bgGrad.addColorStop(0, "#ecfdf5");
+        bgGrad.addColorStop(0.32, "#6ee7b7");
+        bgGrad.addColorStop(0.7, "#10b981");
+        bgGrad.addColorStop(1, "#047857");
+      } else if (isThinking) {
+        bgGrad.addColorStop(0, "#d1fae5");
+        bgGrad.addColorStop(0.45, "#34d399");
+        bgGrad.addColorStop(1, "#0f766e");
+      } else {
+        bgGrad.addColorStop(0, "#f0fdfa");
+        bgGrad.addColorStop(0.35, "#a7f3d0");
+        bgGrad.addColorStop(0.72, "#10b981");
+        bgGrad.addColorStop(1, "#065f46");
+      }
+      ctx.fillStyle = bgGrad;
       ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
 
-      // Voice-reactive vertical equalizer bars inside the sphere
-      const totalBarSpan = radius * 1.28;
-      const step = totalBarSpan / BAR_COUNT;
-      const barWidth = Math.max(2.2, step * 0.48);
-      const startX = cx - totalBarSpan / 2 + step / 2;
+      // Swirling organic cloud/marble lobes inside the orb (ChatGPT Advanced Voice style)
+      const clouds = [
+        {
+          orbitX: Math.sin(phase * 0.65) * radius * 0.36,
+          orbitY: Math.cos(phase * 0.52) * radius * 0.32,
+          r: radius * (0.85 + smoothLevel * 0.14),
+          colorInner: muted
+            ? "rgba(52, 211, 153, 0.22)"
+            : "rgba(255, 255, 255, 0.85)",
+          colorOuter: "rgba(255, 255, 255, 0)",
+        },
+        {
+          orbitX: Math.cos(phase * 0.8 + 1.9) * radius * 0.42,
+          orbitY: Math.sin(phase * 0.72 + 1.2) * radius * 0.34,
+          r: radius * (0.9 + smoothLevel * 0.16),
+          colorInner: muted
+            ? "rgba(20, 184, 166, 0.18)"
+            : "rgba(167, 243, 208, 0.82)",
+          colorOuter: "rgba(16, 185, 129, 0)",
+        },
+        {
+          orbitX: Math.sin(phase * 0.95 + 3.4) * radius * 0.38,
+          orbitY: Math.cos(phase * 0.63 + 2.7) * radius * 0.4,
+          r: radius * (0.8 + smoothLevel * 0.12),
+          colorInner: muted
+            ? "rgba(6, 78, 59, 0.45)"
+            : "rgba(5, 150, 105, 0.72)",
+          colorOuter: "rgba(5, 150, 105, 0)",
+        },
+        {
+          orbitX: Math.cos(phase * 0.55 + 4.5) * radius * 0.28,
+          orbitY: Math.sin(phase * 0.92 + 4.1) * radius * 0.32,
+          r: radius * (0.72 + smoothLevel * 0.18),
+          colorInner: muted
+            ? "rgba(45, 212, 191, 0.12)"
+            : "rgba(13, 148, 136, 0.6)",
+          colorOuter: "rgba(13, 148, 136, 0)",
+        },
+      ];
 
-      for (let i = 0; i < BAR_COUNT; i++) {
-        const norm = (i / (BAR_COUNT - 1)) * 2 - 1; // -1 .. 1
-        const envelope = Math.max(0.18, Math.cos(norm * Math.PI * 0.5));
-        const bandIdx = Math.min(3, Math.floor((Math.abs(norm) * 3.99)));
-        const bandVal = smoothBands[bandIdx];
-        const harmonic = prefersReducedMotion
-          ? 0.55
-          : 0.45 + 0.55 * Math.abs(Math.sin(phase * (2.2 + (i % 5) * 0.45) + i * 0.55));
-        const minH = radius * 0.09 * envelope;
-        const maxH = radius * 0.88 * envelope;
-        const barH = muted
-          ? minH * 0.9
-          : minH + (maxH - minH) * Math.min(1, bandVal * (0.65 + harmonic * 0.55));
-
-        const x = startX + i * step - barWidth / 2;
-        const y = cy - barH / 2;
-        ctx.fillStyle = muted
-          ? "rgba(209, 250, 229, 0.25)"
-          : isSpeaking
-          ? `rgba(255, 255, 255, ${0.42 + envelope * 0.45})`
-          : `rgba(236, 253, 245, ${0.32 + envelope * 0.42})`;
-        const cornerR = barWidth / 2;
+      ctx.globalCompositeOperation = "screen";
+      for (const c of clouds) {
+        const g = ctx.createRadialGradient(
+          cx + c.orbitX,
+          cy + c.orbitY,
+          radius * 0.04,
+          cx + c.orbitX,
+          cy + c.orbitY,
+          c.r
+        );
+        g.addColorStop(0, c.colorInner);
+        g.addColorStop(1, c.colorOuter);
+        ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.roundRect(x, y, barWidth, barH, cornerR);
+        ctx.arc(cx + c.orbitX, cy + c.orbitY, c.r, 0, Math.PI * 2);
         ctx.fill();
+      }
+
+      // Billowing inner cloud highlight waves moving gently upward
+      ctx.globalCompositeOperation = "source-over";
+      const waveCount = 3;
+      for (let w = 0; w < waveCount; w++) {
+        const waveAmp = radius * (0.08 + smoothLevel * 0.11);
+        const waveY =
+          cy +
+          radius * (0.18 + w * 0.18) -
+          smoothLevel * radius * 0.12 +
+          Math.sin(phase * 0.8 + w * 1.4) * radius * 0.06;
+        ctx.beginPath();
+        ctx.moveTo(cx - radius, cy + radius);
+        for (let x = -radius; x <= radius; x += Math.max(4, radius / 18)) {
+          const normX = x / radius;
+          const y =
+            waveY +
+            Math.sin(normX * 2.8 + phase * (1.2 + w * 0.35) + w * 2.1) *
+              waveAmp +
+            Math.cos(normX * 1.6 - phase * 0.9 + w) * (waveAmp * 0.5);
+          ctx.lineTo(cx + x, y);
+        }
+        ctx.lineTo(cx + radius, cy + radius);
+        ctx.closePath();
+        ctx.fillStyle = muted
+          ? `rgba(2, 44, 34, ${0.22 + w * 0.08})`
+          : `rgba(255, 255, 255, ${0.14 + (2 - w) * 0.08 + smoothLevel * 0.08})`;
+        ctx.fill();
+      }
+
+      // Subtle glossy spherical rim highlight (classic ChatGPT orb sheen)
+      const rimGrad = ctx.createRadialGradient(
+        cx - radius * 0.25,
+        cy - radius * 0.32,
+        radius * 0.1,
+        cx,
+        cy,
+        radius
+      );
+      rimGrad.addColorStop(0, muted ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.34)");
+      rimGrad.addColorStop(0.65, "rgba(255,255,255,0)");
+      rimGrad.addColorStop(1, "rgba(2, 44, 34, 0.28)");
+      ctx.fillStyle = rimGrad;
+      ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+
+      // Rotating thin shimmer arc when thinking
+      if (isThinking && !prefersReducedMotion) {
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.65)";
+        ctx.lineWidth = Math.max(2, radius * 0.025);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius * 0.95, phase * 2.6, phase * 2.6 + 1.15);
+        ctx.stroke();
       }
 
       ctx.restore();
@@ -370,6 +414,53 @@ export function LiveVoiceScreen({
     rafId = window.requestAnimationFrame(draw);
     return () => window.cancelAnimationFrame(rafId);
   }, [energyRef]);
+
+  const handleOrbAreaTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+    touchStartYRef.current = e.touches[0]?.clientY ?? null;
+  };
+
+  const handleOrbAreaTouchEnd = (e: TouchEvent<HTMLDivElement>) => {
+    if (touchStartYRef.current === null) return;
+    const endY = e.changedTouches[0]?.clientY ?? touchStartYRef.current;
+    const deltaY = endY - touchStartYRef.current;
+    touchStartYRef.current = null;
+    // Swipe down on the orb reveals text chat messages (ChatGPT Live gesture)
+    if (!showTranscript && deltaY > 45) {
+      setShowTranscript(true);
+    } else if (showTranscript && deltaY < -45) {
+      setShowTranscript(false);
+    }
+  };
+
+  const handleOrbAreaWheel = (e: WheelEvent<HTMLDivElement>) => {
+    if (!showTranscript && e.deltaY > 24) {
+      setShowTranscript(true);
+    } else if (showTranscript && e.deltaY < -24) {
+      setShowTranscript(false);
+    }
+  };
+
+  const handleTranscriptWheel = (e: WheelEvent<HTMLDivElement>) => {
+    const el = transcriptScrollRef.current;
+    if (showTranscript && el && el.scrollTop <= 0 && e.deltaY < -35) {
+      setShowTranscript(false);
+    }
+  };
+
+  const handleTranscriptTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+    touchStartYRef.current = e.touches[0]?.clientY ?? null;
+  };
+
+  const handleTranscriptTouchEnd = (e: TouchEvent<HTMLDivElement>) => {
+    const el = transcriptScrollRef.current;
+    if (touchStartYRef.current === null || !el) return;
+    const endY = e.changedTouches[0]?.clientY ?? touchStartYRef.current;
+    const deltaY = endY - touchStartYRef.current;
+    touchStartYRef.current = null;
+    if (el.scrollTop <= 4 && deltaY > 65) {
+      setShowTranscript(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -392,6 +483,7 @@ export function LiveVoiceScreen({
         ? "इसे पढ़कर मुख्य बातें सरल भाषा में बताओ।"
         : "Read this and summarize the key points clearly.");
     setInputText("");
+    setShowTranscript(true);
     await onSendMessage(text);
   };
 
@@ -408,8 +500,12 @@ export function LiveVoiceScreen({
       ? "Listening"
       : "Muted";
 
+  const visibleMessages = streamingMessage
+    ? [...messages, streamingMessage]
+    : messages;
+
   return (
-    <div className="fixed inset-0 z-40 bg-black flex flex-col justify-between">
+    <div className="fixed inset-0 z-40 bg-black flex flex-col justify-between overflow-hidden">
       {screenMode === "live" && (
         <video
           ref={screenVideoRef}
@@ -420,24 +516,45 @@ export function LiveVoiceScreen({
         />
       )}
 
-      {/* Minimal top spacer — no menu, sliders, or snowflake icons */}
-      <div className="h-8 shrink-0" aria-hidden="true" />
+      {/* Orb header container — smoothly collapses into a compact live header orb when transcript is visible */}
+      <div
+        onTouchStart={handleOrbAreaTouchStart}
+        onTouchEnd={handleOrbAreaTouchEnd}
+        onWheel={handleOrbAreaWheel}
+        className={`w-full flex flex-col items-center transition-all duration-300 ease-out select-none ${
+          showTranscript
+            ? "shrink-0 pt-4 pb-3 border-b border-white/10 bg-black/95"
+            : "flex-1 justify-center px-6 min-h-0"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            if (showTranscript) setShowTranscript(false);
+          }}
+          aria-label={
+            showTranscript
+              ? "Return to full screen Live orb"
+              : `Philos Live voice — ${statusLabel}`
+          }
+          className={`flex items-center justify-center transition-all duration-300 ${
+            showTranscript
+              ? "w-16 h-16 cursor-pointer"
+              : "w-64 h-64 sm:w-72 sm:h-72 cursor-default"
+          }`}
+        >
+          <canvas ref={canvasRef} className="w-full h-full block" />
+        </button>
 
-      {/* Center: Big round P.I green voice-reactive equalizer sphere */}
-      <div className="flex-1 flex flex-col items-center justify-center px-6 select-none min-h-0">
-        <div className="w-72 h-72 sm:w-80 sm:h-80 flex items-center justify-center">
-          <canvas
-            ref={canvasRef}
-            aria-label={`Philos Live voice equalizer — ${statusLabel}`}
-            className="w-full h-full block"
-          />
-        </div>
-
-        <p className="mt-4 text-sm font-medium tracking-wide text-emerald-300/90">
+        <p
+          className={`text-sm font-medium tracking-wide text-emerald-300/90 transition-all duration-200 ${
+            showTranscript ? "mt-1 text-xs" : "mt-5"
+          }`}
+        >
           {statusLabel}
         </p>
 
-        {heardHint && (
+        {!showTranscript && heardHint && (
           <p className="mt-2 text-xs text-zinc-400 text-center max-w-sm truncate">
             {heardHint}
           </p>
@@ -446,16 +563,91 @@ export function LiveVoiceScreen({
         {errorMsg && (
           <p
             role="alert"
-            className="mt-3 px-4 py-2 rounded-2xl bg-rose-950/60 border border-rose-500/35 text-xs text-rose-200 text-center max-w-sm"
+            className="mt-2.5 px-4 py-2 rounded-2xl bg-rose-950/60 border border-rose-500/35 text-xs text-rose-200 text-center max-w-sm"
           >
             {errorMsg}
           </p>
         )}
+
+        <button
+          type="button"
+          onClick={() => setShowTranscript((prev) => !prev)}
+          className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-zinc-400 hover:text-white hover:bg-white/8 transition-colors cursor-pointer ${
+            showTranscript ? "mt-1.5" : "mt-6"
+          }`}
+        >
+          {showTranscript ? (
+            <>
+              <ChevronUp className="w-3.5 h-3.5" />
+              <span>Hide chat</span>
+            </>
+          ) : (
+            <>
+              <span>Scroll down for chat</span>
+              <ChevronDown className="w-3.5 h-3.5" />
+            </>
+          )}
+        </button>
       </div>
 
-      {/* Bottom: Rounded ChatGPT-style box with +, Ask P.I., mic mute, and white round X */}
-      <div className="w-full max-w-3xl mx-auto px-3 sm:px-4 pb-safe pb-4 shrink-0">
-        {(screenMode !== "off" || uploadedScreen || attachedDocument || attachedWebpageUrl) && (
+      {/* Slide-in live conversation text messages (ChatGPT Live style) */}
+      {showTranscript && (
+        <div
+          ref={transcriptScrollRef}
+          onWheel={handleTranscriptWheel}
+          onTouchStart={handleTranscriptTouchStart}
+          onTouchEnd={handleTranscriptTouchEnd}
+          className="flex-1 overflow-y-auto px-4 py-4 min-h-0"
+        >
+          <div className="max-w-3xl mx-auto space-y-4">
+            {visibleMessages.length === 0 ? (
+              <p className="text-center text-sm text-zinc-500 py-10">
+                Speak or type below — your live conversation will appear here.
+              </p>
+            ) : (
+              visibleMessages.map((msg) => {
+                const isUser = msg.role === "user";
+                return (
+                  <div
+                    key={msg.id}
+                    className={`flex ${isUser ? "justify-end" : "justify-start"}`}
+                  >
+                    <div
+                      className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                        isUser
+                          ? "bg-[#1f1f22] text-white"
+                          : "bg-transparent text-zinc-100 border border-white/10"
+                      }`}
+                    >
+                      <p className="whitespace-pre-wrap break-words">
+                        {msg.text}
+                      </p>
+                      {!isUser && onReplayVoice && msg.text && !streamingMessage && (
+                        <button
+                          type="button"
+                          onClick={() => onReplayVoice(msg.text, msg.emotion)}
+                          aria-label="Replay voice reply"
+                          className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-emerald-300/80 hover:text-emerald-200 cursor-pointer"
+                        >
+                          <Volume2 className="w-3 h-3" />
+                          <span>Play</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom: Rounded ChatGPT-style box with +, Ask Philos, mic mute, and white round X */}
+      <div className="w-full max-w-3xl mx-auto px-3 sm:px-4 pb-safe pb-4 pt-2 shrink-0 bg-black">
+        {(screenMode !== "off" ||
+          uploadedScreen ||
+          attachedDocument ||
+          attachedWebpageUrl) && (
           <div className="mb-2 px-3.5 py-2 rounded-2xl bg-[#171717] border border-white/10 flex items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2 min-w-0 text-emerald-300">
               {uploadedScreen ? (
@@ -532,7 +724,7 @@ export function LiveVoiceScreen({
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (file && onSaveUserPhoto) {
-                  void onSaveUserPhoto(file, userPhoto?.name || "Goutam");
+                  void onSaveUserPhoto(file, userPhoto?.name || "Me");
                 }
                 e.target.value = "";
               }}

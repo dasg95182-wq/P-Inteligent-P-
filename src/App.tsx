@@ -3509,6 +3509,35 @@ export default function App() {
     [authFetch, preloadVoiceCues]
   );
 
+  const handleUpdateProfile = useCallback(
+    async (payload: {
+      username?: string;
+      currentPassword?: string;
+      newPassword?: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await authFetch("/api/auth/profile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          user?: AuthUser;
+          error?: string;
+        };
+        if (!res.ok || !data.user) {
+          return { ok: false, error: data.error || "Could not update profile." };
+        }
+        setAuthUser(data.user);
+        setErrorMsg(null);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: "Could not reach the server. Please try again." };
+      }
+    },
+    [authFetch]
+  );
+
   const handleClearMemory = useCallback(async () => {
     const res = await authFetch("/api/pee/clear-memory", { method: "POST" });
     if (res.ok) {
@@ -3607,6 +3636,7 @@ export default function App() {
           username={authUser.username}
           hasApiKey={authUser.hasApiKey}
           maskedApiKey={authUser.maskedApiKey}
+          onUpdateProfile={handleUpdateProfile}
           onUpdateApiKey={handleUpdateApiKey}
           onResetChat={handleResetChat}
           onClearMemory={handleClearMemory}
@@ -3648,6 +3678,8 @@ export default function App() {
           isMicOpen={isMicOpen}
           status={status}
           settings={settings}
+          messages={messages}
+          streamingMessage={streamingMessage}
           heardHint={heardHint}
           errorMsg={errorMsg}
           screenMode={screenMode}
@@ -3661,6 +3693,7 @@ export default function App() {
           onToggleMicMute={handleToggleLiveMicMute}
           onClose={() => void handleCloseLive()}
           onSendMessage={handleSendMessage}
+          onReplayVoice={handleReplayVoice}
           onToggleScreenShare={handleToggleScreenShare}
           onSelectScreenImage={handleSelectScreenImage}
           onClearUploadedScreen={handleClearUploadedScreen}

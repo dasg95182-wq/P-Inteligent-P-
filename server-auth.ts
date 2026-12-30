@@ -409,6 +409,116 @@ export async function updateUserGeminiApiKey(
   });
 }
 
+export async function updateUserProfile(
+  userId: string,
+  params: {
+    rawUsername?: unknown;
+    rawCurrentPassword?: unknown;
+    rawNewPassword?: unknown;
+  }
+): Promise<
+  | { ok: true; user: AuthUserPublic }
+  | { ok: false; status: number; error: string }
+> {
+  const hasUsernameInput = typeof params.rawUsername === "string" && params.rawUsername.trim().length > 0;
+  const nextUsername = hasUsernameInput ? normalizeUsername(params.rawUsername) : "";
+  if (hasUsernameInput && (nextUsername.length < 2 || nextUsername.length > 32)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Please pick a username between 2 and 32 characters.",
+    };
+  }
+
+  const newPassword = typeof params.rawNewPassword === "string" ? params.rawNewPassword : "";
+  const wantsPasswordChange = newPassword.length > 0;
+  const currentPassword =
+    typeof params.rawCurrentPassword === "string" ? params.rawCurrentPassword : "";
+
+  if (wantsPasswordChange) {
+    if (newPassword.length > 256) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Password is too long (maximum 256 characters).",
+      };
+    }
+    if (!currentPassword) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Please enter your current password to set a new password.",
+      };
+    }
+  }
+
+  if (!hasUsernameInput && !wantsPasswordChange) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Please enter a new username or password to update.",
+    };
+  }
+
+  return withAuthLock(async () => {
+    const usersFile = readUsersFile();
+    const idx = usersFile.users.findIndex((u) => u.id === userId);
+    if (idx === -1) {
+      return { ok: false, status: 404, error: "Account not found." };
+    }
+    const existing = usersFile.users[idx];
+
+    let updatedUsername = existing.username;
+    let updatedUsernameLower = existing.usernameLower;
+    if (hasUsernameInput) {
+      const candidateLower = nextUsername.toLowerCase();
+      const takenByOther = usersFile.users.some(
+        (u) => u.id !== userId && u.usernameLower === candidateLower
+      );
+      if (takenByOther) {
+        return {
+          ok: false,
+          status: 409,
+          error: "That username is already taken. Please pick another one.",
+        };
+      }
+      updatedUsername = nextUsername;
+      updatedUsernameLower = candidateLower;
+    }
+
+    let updatedSalt = existing.passwordSalt;
+    let updatedHash = existing.passwordHash;
+    if (wantsPasswordChange) {
+      const validCurrent = await verifyPassword(
+        currentPassword,
+        existing.passwordSalt,
+        existing.passwordHash
+      );
+      if (!validCurrent) {
+        return {
+          ok: false,
+          status: 401,
+          error: "Current password is incorrect.",
+        };
+      }
+      const nextCreds = await hashPassword(newPassword);
+      updatedSalt = nextCreds.salt;
+      updatedHash = nextCreds.hash;
+    }
+
+    const updated: AuthUserRecord = {
+      ...existing,
+      username: updatedUsername,
+      usernameLower: updatedUsernameLower,
+      passwordSalt: updatedSalt,
+      passwordHash: updatedHash,
+    };
+    usersFile.users[idx] = updated;
+    writeUsersFile(usersFile);
+    return { ok: true, user: toPublicUser(updated) };
+  });
+}
+
 export function requireAuth(
   req: express.Request,
   res: express.Response,
