@@ -27,10 +27,10 @@ export function ServerWakeScreen({ state, onRetry }: ServerWakeScreenProps) {
             aria-hidden="true"
             className={`absolute inset-0 rounded-full blur-md ${
               isWaking
-                ? "pi-wake-ring bg-gradient-to-tr from-emerald-400/45 via-teal-400/35 to-sky-400/45"
+                ? "pi-wake-ring bg-gradient-to-tr from-white/40 via-zinc-300/30 to-white/40"
                 : isOffline
-                  ? "bg-amber-400/18"
-                  : "bg-sky-400/18"
+                  ? "bg-white/15"
+                  : "bg-white/15"
             }`}
           />
           <div
@@ -60,7 +60,7 @@ export function ServerWakeScreen({ state, onRetry }: ServerWakeScreenProps) {
 
           {isTimeout && (
             <div className="space-y-1.5">
-              <p className="inline-flex items-center justify-center gap-1.5 text-sm font-medium text-sky-200">
+              <p className="inline-flex items-center justify-center gap-1.5 text-sm font-medium text-zinc-200">
                 <Clock className="w-4 h-4 shrink-0" />
                 <span>Taking longer than usual. Please refresh the page.</span>
               </p>
@@ -69,7 +69,7 @@ export function ServerWakeScreen({ state, onRetry }: ServerWakeScreenProps) {
 
           {isOffline && (
             <div className="space-y-1.5">
-              <p className="inline-flex items-center justify-center gap-1.5 text-sm font-medium text-amber-200">
+              <p className="inline-flex items-center justify-center gap-1.5 text-sm font-medium text-zinc-200">
                 <WifiOff className="w-4 h-4 shrink-0" />
                 <span>No internet connection, please check and try again.</span>
               </p>
@@ -81,7 +81,7 @@ export function ServerWakeScreen({ state, onRetry }: ServerWakeScreenProps) {
           <button
             type="button"
             onClick={onRetry}
-            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-6 py-2.5 rounded-2xl liquid-glass-accent hover:brightness-110 text-sm font-semibold text-white transition-all cursor-pointer"
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-6 py-2.5 rounded-2xl liquid-glass-accent hover:bg-zinc-200 text-sm font-semibold text-black transition-all cursor-pointer"
           >
             <RefreshCw className="w-4 h-4 shrink-0" />
             <span>Retry</span>

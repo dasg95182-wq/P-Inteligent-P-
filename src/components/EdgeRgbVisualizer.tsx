@@ -55,39 +55,39 @@ export function EdgeRgbVisualizer({
         }}
       >
         <div className="absolute inset-0 origin-bottom pi-bottom-glow-breathe will-change-transform">
-          {/* Base soft horizon wash along the bottom edge */}
+          {/* Base soft monochrome horizon wash along the bottom edge */}
           <div
             className="absolute inset-0"
             style={{
               background:
-                "linear-gradient(to top, rgba(16, 185, 129, 0.22) 0%, rgba(20, 184, 166, 0.14) 22%, rgba(14, 165, 233, 0.08) 48%, transparent 82%)",
+                "linear-gradient(to top, rgba(255, 255, 255, 0.14) 0%, rgba(212, 212, 216, 0.08) 28%, rgba(161, 161, 170, 0.04) 52%, transparent 82%)",
             }}
           />
 
-          {/* Calm green bottom-left glow matching the P.I logo */}
+          {/* Calm soft white bottom-left glow */}
           <div
             className="absolute -bottom-[14%] -left-[12%] w-[78%] h-[108%] blur-[54px] sm:blur-[72px]"
             style={{
               background:
-                "radial-gradient(ellipse 68% 72% at 30% 96%, rgba(16, 185, 129, 0.62) 0%, rgba(34, 197, 94, 0.28) 42%, transparent 78%)",
+                "radial-gradient(ellipse 68% 72% at 30% 96%, rgba(255, 255, 255, 0.28) 0%, rgba(212, 212, 216, 0.12) 42%, transparent 78%)",
             }}
           />
 
-          {/* Calm blue bottom-right glow matching the P.I logo */}
+          {/* Calm soft white bottom-right glow */}
           <div
             className="absolute -bottom-[14%] -right-[12%] w-[78%] h-[108%] blur-[54px] sm:blur-[72px]"
             style={{
               background:
-                "radial-gradient(ellipse 68% 72% at 70% 96%, rgba(14, 165, 233, 0.6) 0%, rgba(37, 99, 235, 0.28) 44%, transparent 78%)",
+                "radial-gradient(ellipse 68% 72% at 70% 96%, rgba(255, 255, 255, 0.24) 0%, rgba(161, 161, 170, 0.1) 44%, transparent 78%)",
             }}
           />
 
-          {/* Subtle teal bridge glowing softly from bottom center */}
+          {/* Subtle white core glowing softly from bottom center */}
           <div
             className="absolute -bottom-[10%] left-[14%] w-[72%] h-[92%] origin-bottom blur-[48px] sm:blur-[64px] pi-bottom-glow-core will-change-transform"
             style={{
               background:
-                "radial-gradient(ellipse 58% 62% at 50% 96%, rgba(20, 184, 166, 0.38) 0%, rgba(13, 148, 136, 0.14) 48%, transparent 76%)",
+                "radial-gradient(ellipse 58% 62% at 50% 96%, rgba(255, 255, 255, 0.2) 0%, rgba(228, 228, 231, 0.08) 48%, transparent 76%)",
             }}
           />
         </div>

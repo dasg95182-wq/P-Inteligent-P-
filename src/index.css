@@ -10,12 +10,12 @@
     --hud-surface: #111111;
     --hud-surface-alt: #181818;
     --hud-input: #171717;
-    --hud-accent: #10b981;
-    --hud-accent-hover: #059669;
-    --hud-accent-text: #34d399;
-    --hud-accent-soft: rgba(16, 185, 129, 0.16);
-    --hud-border-accent: rgba(52, 211, 153, 0.45);
-    --hud-orb-glow: rgba(16, 185, 129, 0.28);
+    --hud-accent: #ffffff;
+    --hud-accent-hover: #e4e4e7;
+    --hud-accent-text: #ffffff;
+    --hud-accent-soft: rgba(255, 255, 255, 0.14);
+    --hud-border-accent: rgba(255, 255, 255, 0.35);
+    --hud-orb-glow: rgba(255, 255, 255, 0.24);
     --hud-glass-edge: rgba(255, 255, 255, 0.1);
     --hud-glass-specular: rgba(255, 255, 255, 0.08);
     --hud-glass-line: rgba(255, 255, 255, 0.09);
@@ -23,48 +23,9 @@
     --hud-ambient-2: transparent;
   }
 
-  :root[data-hud-palette="morning"] {
-    --hud-bg: #000000;
-    --hud-header: #0a0a0a;
-    --hud-surface: #111111;
-    --hud-surface-alt: #181818;
-    --hud-input: #171717;
-    --hud-accent: #d97706;
-    --hud-accent-hover: #f59e0b;
-    --hud-accent-text: #fbbf24;
-    --hud-accent-soft: rgba(245, 158, 11, 0.16);
-    --hud-border-accent: rgba(251, 191, 36, 0.42);
-    --hud-orb-glow: rgba(245, 158, 11, 0.24);
-  }
-
-  :root[data-hud-palette="sunset"] {
-    --hud-bg: #000000;
-    --hud-header: #0a0a0a;
-    --hud-surface: #111111;
-    --hud-surface-alt: #181818;
-    --hud-input: #171717;
-    --hud-accent: #ea580c;
-    --hud-accent-hover: #f97316;
-    --hud-accent-text: #fb923c;
-    --hud-accent-soft: rgba(249, 115, 22, 0.16);
-    --hud-border-accent: rgba(251, 146, 60, 0.42);
-    --hud-orb-glow: rgba(249, 115, 22, 0.24);
-  }
-
-  :root[data-hud-palette="night"] {
-    --hud-bg: #000000;
-    --hud-header: #0a0a0a;
-    --hud-surface: #111111;
-    --hud-surface-alt: #181818;
-    --hud-input: #171717;
-    --hud-accent: #10b981;
-    --hud-accent-hover: #059669;
-    --hud-accent-text: #34d399;
-    --hud-accent-soft: rgba(16, 185, 129, 0.16);
-    --hud-border-accent: rgba(52, 211, 153, 0.45);
-    --hud-orb-glow: rgba(16, 185, 129, 0.28);
-  }
-
+  :root[data-hud-palette="morning"],
+  :root[data-hud-palette="sunset"],
+  :root[data-hud-palette="night"],
   :root[data-hud-palette="fixed"],
   :root[data-hud-palette="day"] {
     --hud-bg: #000000;
@@ -72,12 +33,12 @@
     --hud-surface: #111111;
     --hud-surface-alt: #181818;
     --hud-input: #171717;
-    --hud-accent: #10b981;
-    --hud-accent-hover: #059669;
-    --hud-accent-text: #34d399;
-    --hud-accent-soft: rgba(16, 185, 129, 0.16);
-    --hud-border-accent: rgba(52, 211, 153, 0.45);
-    --hud-orb-glow: rgba(16, 185, 129, 0.28);
+    --hud-accent: #ffffff;
+    --hud-accent-hover: #e4e4e7;
+    --hud-accent-text: #ffffff;
+    --hud-accent-soft: rgba(255, 255, 255, 0.14);
+    --hud-border-accent: rgba(255, 255, 255, 0.35);
+    --hud-orb-glow: rgba(255, 255, 255, 0.24);
   }
 
   html {
@@ -125,7 +86,8 @@
 
 .liquid-glass-accent {
   background: var(--hud-accent);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #000000;
+  border: 1px solid rgba(255, 255, 255, 0.18);
 }
 
 .liquid-input {

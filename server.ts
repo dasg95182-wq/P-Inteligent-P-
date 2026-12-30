@@ -1666,7 +1666,7 @@ function getOrderedChatCandidates(preferLiteFast: boolean, keyHash = "anon") {
   const ordered = preferLiteFast
     ? ([
         { model: "gemini-3.1-flash-lite", thinkingLevel: ThinkingLevel.MINIMAL },
-        { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.MINIMAL },
+        { model: "gemini-4-hydrogen", thinkingLevel: ThinkingLevel.LOW },
       ] as const)
     : ([
         { model: "gemini-3.1-flash-lite", thinkingLevel: ThinkingLevel.MINIMAL },

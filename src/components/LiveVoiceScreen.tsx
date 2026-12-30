@@ -3,6 +3,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
   type TouchEvent,
   type WheelEvent,
@@ -10,8 +11,6 @@ import {
 import {
   ArrowUp,
   Camera,
-  ChevronDown,
-  ChevronUp,
   ImagePlus,
   Mic,
   MicOff,
@@ -92,12 +91,17 @@ export function LiveVoiceScreen({
   const [inputText, setInputText] = useState("");
   const [isPlusMenuOpen, setIsPlusMenuOpen] = useState(false);
   const [showTranscript, setShowTranscript] = useState(false);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [isDraggingOrb, setIsDraggingOrb] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const plusMenuRef = useRef<HTMLDivElement | null>(null);
   const screenFileInputRef = useRef<HTMLInputElement | null>(null);
   const identityFileInputRef = useRef<HTMLInputElement | null>(null);
   const transcriptScrollRef = useRef<HTMLDivElement | null>(null);
   const touchStartYRef = useRef<number | null>(null);
+  const dragStartYRef = useRef<number | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
+  const didDragRef = useRef(false);
 
   const statusRef = useRef(status);
   const isMicOpenRef = useRef(isMicOpen);
@@ -229,7 +233,7 @@ export function LiveVoiceScreen({
       const orbScale = 1 + smoothLevel * (isSpeaking ? 0.11 : 0.065);
       const radius = baseRadius * orbScale;
 
-      // Soft delicate outer aura
+      // Soft delicate monochrome white outer aura
       const haloRadius = radius * (1.35 + smoothLevel * 0.2);
       const halo = ctx.createRadialGradient(
         cx,
@@ -240,16 +244,16 @@ export function LiveVoiceScreen({
         haloRadius
       );
       if (muted) {
-        halo.addColorStop(0, "rgba(16, 185, 129, 0.10)");
+        halo.addColorStop(0, "rgba(255, 255, 255, 0.08)");
         halo.addColorStop(1, "rgba(0, 0, 0, 0)");
       } else {
         halo.addColorStop(
           0,
-          `rgba(52, 211, 153, ${0.22 + smoothLevel * 0.18})`
+          `rgba(255, 255, 255, ${0.22 + smoothLevel * 0.18})`
         );
         halo.addColorStop(
           0.55,
-          `rgba(16, 185, 129, ${0.08 + smoothLevel * 0.08})`
+          `rgba(212, 212, 216, ${0.09 + smoothLevel * 0.08})`
         );
         halo.addColorStop(1, "rgba(0, 0, 0, 0)");
       }
@@ -265,7 +269,7 @@ export function LiveVoiceScreen({
       ctx.closePath();
       ctx.clip();
 
-      // Base luminous fluid sphere gradient (deep emerald-teal -> soft mint sky -> bright white sky-top)
+      // Base luminous monochrome fluid sphere gradient (pure white -> pearl silver -> soft charcoal)
       const bgGrad = ctx.createLinearGradient(
         cx - radius * 0.5,
         cy - radius,
@@ -273,36 +277,36 @@ export function LiveVoiceScreen({
         cy + radius
       );
       if (muted) {
-        bgGrad.addColorStop(0, "#134e4a");
-        bgGrad.addColorStop(0.55, "#064e3b");
-        bgGrad.addColorStop(1, "#022c22");
+        bgGrad.addColorStop(0, "#71717a");
+        bgGrad.addColorStop(0.55, "#3f3f46");
+        bgGrad.addColorStop(1, "#18181b");
       } else if (isSpeaking) {
-        bgGrad.addColorStop(0, "#ecfdf5");
-        bgGrad.addColorStop(0.32, "#6ee7b7");
-        bgGrad.addColorStop(0.7, "#10b981");
-        bgGrad.addColorStop(1, "#047857");
+        bgGrad.addColorStop(0, "#ffffff");
+        bgGrad.addColorStop(0.35, "#f4f4f5");
+        bgGrad.addColorStop(0.72, "#a1a1aa");
+        bgGrad.addColorStop(1, "#52525b");
       } else if (isThinking) {
-        bgGrad.addColorStop(0, "#d1fae5");
-        bgGrad.addColorStop(0.45, "#34d399");
-        bgGrad.addColorStop(1, "#0f766e");
+        bgGrad.addColorStop(0, "#fafafa");
+        bgGrad.addColorStop(0.45, "#d4d4d8");
+        bgGrad.addColorStop(1, "#52525b");
       } else {
-        bgGrad.addColorStop(0, "#f0fdfa");
-        bgGrad.addColorStop(0.35, "#a7f3d0");
-        bgGrad.addColorStop(0.72, "#10b981");
-        bgGrad.addColorStop(1, "#065f46");
+        bgGrad.addColorStop(0, "#ffffff");
+        bgGrad.addColorStop(0.38, "#e4e4e7");
+        bgGrad.addColorStop(0.74, "#a1a1aa");
+        bgGrad.addColorStop(1, "#3f3f46");
       }
       ctx.fillStyle = bgGrad;
       ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
 
-      // Swirling organic cloud/marble lobes inside the orb (ChatGPT Advanced Voice style)
+      // Swirling organic white/silver cloud lobes inside the orb
       const clouds = [
         {
           orbitX: Math.sin(phase * 0.65) * radius * 0.36,
           orbitY: Math.cos(phase * 0.52) * radius * 0.32,
           r: radius * (0.85 + smoothLevel * 0.14),
           colorInner: muted
-            ? "rgba(52, 211, 153, 0.22)"
-            : "rgba(255, 255, 255, 0.85)",
+            ? "rgba(255, 255, 255, 0.2)"
+            : "rgba(255, 255, 255, 0.9)",
           colorOuter: "rgba(255, 255, 255, 0)",
         },
         {
@@ -310,27 +314,27 @@ export function LiveVoiceScreen({
           orbitY: Math.sin(phase * 0.72 + 1.2) * radius * 0.34,
           r: radius * (0.9 + smoothLevel * 0.16),
           colorInner: muted
-            ? "rgba(20, 184, 166, 0.18)"
-            : "rgba(167, 243, 208, 0.82)",
-          colorOuter: "rgba(16, 185, 129, 0)",
+            ? "rgba(212, 212, 216, 0.16)"
+            : "rgba(228, 228, 231, 0.84)",
+          colorOuter: "rgba(228, 228, 231, 0)",
         },
         {
           orbitX: Math.sin(phase * 0.95 + 3.4) * radius * 0.38,
           orbitY: Math.cos(phase * 0.63 + 2.7) * radius * 0.4,
           r: radius * (0.8 + smoothLevel * 0.12),
           colorInner: muted
-            ? "rgba(6, 78, 59, 0.45)"
-            : "rgba(5, 150, 105, 0.72)",
-          colorOuter: "rgba(5, 150, 105, 0)",
+            ? "rgba(63, 63, 70, 0.42)"
+            : "rgba(161, 161, 170, 0.68)",
+          colorOuter: "rgba(161, 161, 170, 0)",
         },
         {
           orbitX: Math.cos(phase * 0.55 + 4.5) * radius * 0.28,
           orbitY: Math.sin(phase * 0.92 + 4.1) * radius * 0.32,
           r: radius * (0.72 + smoothLevel * 0.18),
           colorInner: muted
-            ? "rgba(45, 212, 191, 0.12)"
-            : "rgba(13, 148, 136, 0.6)",
-          colorOuter: "rgba(13, 148, 136, 0)",
+            ? "rgba(255, 255, 255, 0.1)"
+            : "rgba(244, 244, 245, 0.58)",
+          colorOuter: "rgba(244, 244, 245, 0)",
         },
       ];
 
@@ -376,7 +380,7 @@ export function LiveVoiceScreen({
         ctx.lineTo(cx + radius, cy + radius);
         ctx.closePath();
         ctx.fillStyle = muted
-          ? `rgba(2, 44, 34, ${0.22 + w * 0.08})`
+          ? `rgba(24, 24, 27, ${0.22 + w * 0.08})`
           : `rgba(255, 255, 255, ${0.14 + (2 - w) * 0.08 + smoothLevel * 0.08})`;
         ctx.fill();
       }
@@ -390,21 +394,14 @@ export function LiveVoiceScreen({
         cy,
         radius
       );
-      rimGrad.addColorStop(0, muted ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.34)");
+      rimGrad.addColorStop(
+        0,
+        muted ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.42)"
+      );
       rimGrad.addColorStop(0.65, "rgba(255,255,255,0)");
-      rimGrad.addColorStop(1, "rgba(2, 44, 34, 0.28)");
+      rimGrad.addColorStop(1, "rgba(0, 0, 0, 0.28)");
       ctx.fillStyle = rimGrad;
       ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
-
-      // Rotating thin shimmer arc when thinking
-      if (isThinking && !prefersReducedMotion) {
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.65)";
-        ctx.lineWidth = Math.max(2, radius * 0.025);
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.arc(cx, cy, radius * 0.95, phase * 2.6, phase * 2.6 + 1.15);
-        ctx.stroke();
-      }
 
       ctx.restore();
 
@@ -415,34 +412,76 @@ export function LiveVoiceScreen({
     return () => window.cancelAnimationFrame(rafId);
   }, [energyRef]);
 
-  const handleOrbAreaTouchStart = (e: TouchEvent<HTMLDivElement>) => {
-    touchStartYRef.current = e.touches[0]?.clientY ?? null;
+  // Direct touch/pointer drag on the center circle pulls down to reveal text chat
+  const handleOrbPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (activePointerIdRef.current !== null) return;
+    activePointerIdRef.current = e.pointerId;
+    dragStartYRef.current = e.clientY;
+    didDragRef.current = false;
+    setIsDraggingOrb(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unsupported
+    }
   };
 
-  const handleOrbAreaTouchEnd = (e: TouchEvent<HTMLDivElement>) => {
-    if (touchStartYRef.current === null) return;
-    const endY = e.changedTouches[0]?.clientY ?? touchStartYRef.current;
-    const deltaY = endY - touchStartYRef.current;
-    touchStartYRef.current = null;
-    // Swipe down on the orb reveals text chat messages (ChatGPT Live gesture)
+  const handleOrbPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (
+      activePointerIdRef.current !== e.pointerId ||
+      dragStartYRef.current === null
+    ) {
+      return;
+    }
+    const deltaY = e.clientY - dragStartYRef.current;
+    if (Math.abs(deltaY) > 6) {
+      didDragRef.current = true;
+    }
+    if (!showTranscript) {
+      const rubber = deltaY > 0 ? Math.min(130, deltaY * 0.78) : 0;
+      setDragOffsetY(rubber);
+    } else {
+      const rubber = deltaY < 0 ? Math.max(-44, deltaY * 0.45) : 0;
+      setDragOffsetY(rubber);
+    }
+  };
+
+  const finishOrbDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (
+      activePointerIdRef.current !== e.pointerId ||
+      dragStartYRef.current === null
+    ) {
+      return;
+    }
+    const deltaY = e.clientY - dragStartYRef.current;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if not captured
+    }
+    activePointerIdRef.current = null;
+    dragStartYRef.current = null;
+    setIsDraggingOrb(false);
+    setDragOffsetY(0);
+
     if (!showTranscript && deltaY > 45) {
       setShowTranscript(true);
-    } else if (showTranscript && deltaY < -45) {
+    } else if (showTranscript && deltaY < -35) {
       setShowTranscript(false);
     }
   };
 
   const handleOrbAreaWheel = (e: WheelEvent<HTMLDivElement>) => {
-    if (!showTranscript && e.deltaY > 24) {
+    if (!showTranscript && e.deltaY > 20) {
       setShowTranscript(true);
-    } else if (showTranscript && e.deltaY < -24) {
+    } else if (showTranscript && e.deltaY < -20) {
       setShowTranscript(false);
     }
   };
 
   const handleTranscriptWheel = (e: WheelEvent<HTMLDivElement>) => {
     const el = transcriptScrollRef.current;
-    if (showTranscript && el && el.scrollTop <= 0 && e.deltaY < -35) {
+    if (showTranscript && el && el.scrollTop <= 0 && e.deltaY < -30) {
       setShowTranscript(false);
     }
   };
@@ -516,12 +555,16 @@ export function LiveVoiceScreen({
         />
       )}
 
-      {/* Orb header container — smoothly collapses into a compact live header orb when transcript is visible */}
+      {/* Orb header container — pull/scroll down directly on the center orb to reveal chat */}
       <div
-        onTouchStart={handleOrbAreaTouchStart}
-        onTouchEnd={handleOrbAreaTouchEnd}
+        onPointerDown={handleOrbPointerDown}
+        onPointerMove={handleOrbPointerMove}
+        onPointerUp={finishOrbDrag}
+        onPointerCancel={finishOrbDrag}
         onWheel={handleOrbAreaWheel}
-        className={`w-full flex flex-col items-center transition-all duration-300 ease-out select-none ${
+        className={`w-full flex flex-col items-center select-none touch-none ${
+          isDraggingOrb ? "" : "transition-all duration-300 ease-out"
+        } ${
           showTranscript
             ? "shrink-0 pt-4 pb-3 border-b border-white/10 bg-black/95"
             : "flex-1 justify-center px-6 min-h-0"
@@ -530,6 +573,10 @@ export function LiveVoiceScreen({
         <button
           type="button"
           onClick={() => {
+            if (didDragRef.current) {
+              didDragRef.current = false;
+              return;
+            }
             if (showTranscript) setShowTranscript(false);
           }}
           aria-label={
@@ -537,25 +584,29 @@ export function LiveVoiceScreen({
               ? "Return to full screen Live orb"
               : `Philos Live voice — ${statusLabel}`
           }
-          className={`flex items-center justify-center transition-all duration-300 ${
+          style={{
+            transform:
+              dragOffsetY !== 0
+                ? `translate3d(0, ${dragOffsetY}px, 0) scale(${
+                    showTranscript
+                      ? 1
+                      : Math.max(0.76, 1 - dragOffsetY / 520)
+                  })`
+                : undefined,
+          }}
+          className={`flex items-center justify-center touch-none ${
+            isDraggingOrb ? "" : "transition-all duration-300 ease-out"
+          } ${
             showTranscript
               ? "w-16 h-16 cursor-pointer"
-              : "w-64 h-64 sm:w-72 sm:h-72 cursor-default"
+              : "w-64 h-64 sm:w-72 sm:h-72 cursor-grab active:cursor-grabbing"
           }`}
         >
-          <canvas ref={canvasRef} className="w-full h-full block" />
+          <canvas ref={canvasRef} className="w-full h-full block pointer-events-none" />
         </button>
 
-        <p
-          className={`text-sm font-medium tracking-wide text-emerald-300/90 transition-all duration-200 ${
-            showTranscript ? "mt-1 text-xs" : "mt-5"
-          }`}
-        >
-          {statusLabel}
-        </p>
-
         {!showTranscript && heardHint && (
-          <p className="mt-2 text-xs text-zinc-400 text-center max-w-sm truncate">
+          <p className="mt-4 text-xs text-zinc-400 text-center max-w-sm truncate">
             {heardHint}
           </p>
         )}
@@ -563,31 +614,11 @@ export function LiveVoiceScreen({
         {errorMsg && (
           <p
             role="alert"
-            className="mt-2.5 px-4 py-2 rounded-2xl bg-rose-950/60 border border-rose-500/35 text-xs text-rose-200 text-center max-w-sm"
+            className="mt-3 px-4 py-2 rounded-2xl bg-white/8 border border-white/25 text-xs text-zinc-100 text-center max-w-sm"
           >
             {errorMsg}
           </p>
         )}
-
-        <button
-          type="button"
-          onClick={() => setShowTranscript((prev) => !prev)}
-          className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-zinc-400 hover:text-white hover:bg-white/8 transition-colors cursor-pointer ${
-            showTranscript ? "mt-1.5" : "mt-6"
-          }`}
-        >
-          {showTranscript ? (
-            <>
-              <ChevronUp className="w-3.5 h-3.5" />
-              <span>Hide chat</span>
-            </>
-          ) : (
-            <>
-              <span>Scroll down for chat</span>
-              <ChevronDown className="w-3.5 h-3.5" />
-            </>
-          )}
-        </button>
       </div>
 
       {/* Slide-in live conversation text messages (ChatGPT Live style) */}
@@ -627,7 +658,7 @@ export function LiveVoiceScreen({
                           type="button"
                           onClick={() => onReplayVoice(msg.text, msg.emotion)}
                           aria-label="Replay voice reply"
-                          className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-emerald-300/80 hover:text-emerald-200 cursor-pointer"
+                          className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-zinc-300 hover:text-white cursor-pointer"
                         >
                           <Volume2 className="w-3 h-3" />
                           <span>Play</span>
@@ -649,7 +680,7 @@ export function LiveVoiceScreen({
           attachedDocument ||
           attachedWebpageUrl) && (
           <div className="mb-2 px-3.5 py-2 rounded-2xl bg-[#171717] border border-white/10 flex items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 min-w-0 text-emerald-300">
+            <div className="flex items-center gap-2 min-w-0 text-white">
               {uploadedScreen ? (
                 <img
                   src={uploadedScreen.previewUrl}
@@ -745,7 +776,7 @@ export function LiveVoiceScreen({
                   }}
                   className={`w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left text-sm whitespace-nowrap cursor-pointer ${
                     screenMode !== "off"
-                      ? "bg-emerald-500/15 text-emerald-300"
+                      ? "bg-white/15 text-white"
                       : "text-zinc-100 hover:bg-white/8"
                   }`}
                 >
@@ -787,7 +818,7 @@ export function LiveVoiceScreen({
                     }}
                     className={`w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left text-sm whitespace-nowrap cursor-pointer ${
                       userPhoto
-                        ? "text-emerald-300 hover:bg-white/8"
+                        ? "text-white hover:bg-white/8"
                         : "text-zinc-100 hover:bg-white/8"
                     }`}
                   >
@@ -834,7 +865,7 @@ export function LiveVoiceScreen({
                       setIsPlusMenuOpen(false);
                       onClearUploadedScreen();
                     }}
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-left text-sm text-rose-300 hover:bg-white/8 whitespace-nowrap cursor-pointer"
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-left text-sm text-zinc-200 hover:bg-white/8 whitespace-nowrap cursor-pointer"
                   >
                     <X className="w-4 h-4 shrink-0" />
                     <span>Remove Photo</span>
@@ -851,7 +882,7 @@ export function LiveVoiceScreen({
               aria-haspopup="menu"
               className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
                 screenMode !== "off" || uploadedScreen
-                  ? "bg-emerald-500/20 text-emerald-300"
+                  ? "bg-white/20 text-white"
                   : "text-zinc-200 hover:bg-white/10"
               }`}
             >
@@ -876,7 +907,7 @@ export function LiveVoiceScreen({
               type="submit"
               disabled={status === "thinking"}
               aria-label="Send message"
-              className="w-10 h-10 rounded-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-black flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+              className="w-10 h-10 rounded-full bg-white hover:bg-zinc-200 disabled:opacity-40 text-black flex items-center justify-center transition-colors shrink-0 cursor-pointer"
             >
               <ArrowUp className="w-5 h-5" />
             </button>
@@ -889,8 +920,8 @@ export function LiveVoiceScreen({
             title={isMicOpen ? "Mute mic" : "Unmute mic"}
             className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
               isMicOpen
-                ? "bg-white/10 text-emerald-300 hover:bg-white/15"
-                : "bg-rose-500/20 text-rose-300 hover:bg-rose-500/30"
+                ? "bg-white/15 text-white hover:bg-white/25"
+                : "bg-white/8 text-zinc-400 hover:bg-white/15"
             }`}
           >
             {isMicOpen ? (

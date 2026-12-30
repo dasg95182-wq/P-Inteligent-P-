@@ -150,8 +150,8 @@ export function AuthScreen({
             }}
             className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
               mode === "login"
-                ? "liquid-glass-accent text-white"
-                : "text-slate-300 hover:text-white"
+                ? "liquid-glass-accent text-black"
+                : "text-zinc-300 hover:text-white"
             }`}
           >
             <LogIn className="w-3.5 h-3.5" />
@@ -167,8 +167,8 @@ export function AuthScreen({
             }}
             className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
               mode === "signup"
-                ? "liquid-glass-accent text-white"
-                : "text-slate-300 hover:text-white"
+                ? "liquid-glass-accent text-black"
+                : "text-zinc-300 hover:text-white"
             }`}
           >
             <UserPlus className="w-3.5 h-3.5" />
@@ -177,19 +177,19 @@ export function AuthScreen({
         </div>
 
         {isSignup && legacyMemoryAvailable && !hasUsers && (
-          <div className="p-3.5 rounded-2xl liquid-glass-subtle border border-emerald-400/30 space-y-2.5 text-left">
-            <p className="text-xs text-emerald-200 leading-relaxed flex items-start gap-2">
-              <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-emerald-300" />
+          <div className="p-3.5 rounded-2xl liquid-glass-subtle border border-white/25 space-y-2.5 text-left">
+            <p className="text-xs text-zinc-200 leading-relaxed flex items-start gap-2">
+              <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-white" />
               <span>
                 Create your own username and password first to attach your existing saved Philos memory to your private account. Every new user after you starts with completely empty memory.
               </span>
             </p>
-            <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
+            <label className="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={claimLegacyMemory}
                 onChange={(e) => setClaimLegacyMemory(e.target.checked)}
-                className="rounded border-white/30 bg-white/10 accent-emerald-500"
+                className="rounded border-white/30 bg-white/10 accent-white"
               />
               <span>Move existing saved memory into this account</span>
             </label>
@@ -305,13 +305,13 @@ export function AuthScreen({
           )}
 
           {isSignup && (
-            <p className="text-xs text-amber-200/90 leading-relaxed">
+            <p className="text-xs text-zinc-300 leading-relaxed">
               There is no password reset, so remember your username and password.
             </p>
           )}
 
           {errorMsg && (
-            <p role="alert" className="text-xs text-rose-300 leading-relaxed">
+            <p role="alert" className="text-xs text-zinc-100 leading-relaxed">
               {errorMsg}
             </p>
           )}
@@ -319,7 +319,7 @@ export function AuthScreen({
           <button
             type="submit"
             disabled={submitting}
-            className="w-full min-h-[44px] px-5 py-2.5 rounded-2xl liquid-glass-accent hover:brightness-110 text-sm font-semibold text-white transition-all cursor-pointer disabled:opacity-60"
+            className="w-full min-h-[44px] px-5 py-2.5 rounded-2xl liquid-glass-accent hover:bg-zinc-200 text-sm font-semibold text-black transition-all cursor-pointer disabled:opacity-60"
           >
             {submitting
               ? isSignup

@@ -84,7 +84,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
         <div className="max-w-[85%] sm:max-w-[75%] rounded-3xl px-4 py-2.5 bg-[#1e1e1e] text-white text-[15px] leading-relaxed">
           <p className="whitespace-pre-wrap break-words">{msg.text}</p>
           {msg.hasScreenView && (
-            <p className="mt-1 text-[11px] text-emerald-300/90">Screen shared</p>
+            <p className="mt-1 text-[11px] text-zinc-300">Screen shared</p>
           )}
         </div>
       </div>
@@ -95,7 +95,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
     <div className="flex flex-col items-start">
       <div className="max-w-[92%] sm:max-w-[86%] text-zinc-100 text-[15px] leading-relaxed space-y-2">
         {msg.incomingNotification && (
-          <p className="text-xs font-medium text-emerald-300">
+          <p className="text-xs font-medium text-white">
             {msg.incomingNotification.appName} · {msg.incomingNotification.sender}
           </p>
         )}
@@ -103,7 +103,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
         <p className="whitespace-pre-wrap break-words">{msg.text}</p>
 
         {msg.externalSource && (
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#141414] border border-emerald-500/30 text-[11px] text-emerald-300">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#141414] border border-white/25 text-[11px] text-zinc-200">
             <Shield className="w-3 h-3 shrink-0" />
             <span>
               {msg.externalSource.kind === "webpage" ? "Webpage" : "Doc"}:{" "}
@@ -114,7 +114,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
 
         {msg.groundingSources && msg.groundingSources.length > 0 && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400">
-            <span className="font-medium text-emerald-400">Sources:</span>
+            <span className="font-medium text-white">Sources:</span>
             {msg.groundingSources.map((src, idx) => (
               <a
                 key={`${src.uri}-${idx}`}
@@ -145,7 +145,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
       </div>
 
       {msg.memorySaved && msg.memorySaved.length > 0 && (
-        <div className="mt-2 max-w-[90%] px-3 py-1.5 rounded-2xl bg-[#111111] border border-emerald-500/30 text-xs text-emerald-300 flex items-center gap-2">
+        <div className="mt-2 max-w-[90%] px-3 py-1.5 rounded-2xl bg-[#111111] border border-white/25 text-xs text-zinc-200 flex items-center gap-2">
           <BookmarkCheck className="w-4 h-4 shrink-0" />
           <span>Saved to memory: {msg.memorySaved.join(" · ")}</span>
         </div>
@@ -155,17 +155,17 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
         msg.actions.map((action) => (
           <div
             key={action.id}
-            className="mt-2 w-full max-w-[90%] p-3.5 rounded-2xl bg-[#121212] border border-emerald-500/30 space-y-2"
+            className="mt-2 w-full max-w-[90%] p-3.5 rounded-2xl bg-[#121212] border border-white/25 space-y-2"
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
+              <div className="flex items-center gap-2 text-xs font-semibold text-white">
                 <Smartphone className="w-4 h-4" />
                 <span>{action.summary}</span>
               </div>
               <a
                 href={action.uriScheme}
                 target="_top"
-                className="min-h-[32px] px-3 py-1 rounded-full bg-emerald-500 text-black text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                className="min-h-[32px] px-3 py-1 rounded-full bg-white text-black text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
               >
                 <span>Open</span>
                 <ExternalLink className="w-3 h-3" />
@@ -350,7 +350,7 @@ export function AssistantView({
           )}
 
           {status === "thinking" && !streamingMessage && (
-            <p className="text-xs text-emerald-400 py-2">Philos is thinking...</p>
+            <p className="text-xs text-zinc-300 py-2">Philos is thinking...</p>
           )}
 
           <div ref={endRef} />
@@ -363,7 +363,7 @@ export function AssistantView({
           {errorMsg && (
             <div
               role="alert"
-              className="px-3.5 py-2.5 rounded-2xl bg-rose-950/60 border border-rose-500/35 text-xs text-rose-200"
+              className="px-3.5 py-2.5 rounded-2xl bg-white/8 border border-white/25 text-xs text-zinc-100"
             >
               {errorMsg}
             </div>
@@ -378,7 +378,7 @@ export function AssistantView({
             attachedDocument ||
             attachedWebpageUrl) && (
             <div className="px-3.5 py-2 rounded-2xl bg-[#171717] border border-white/10 flex items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2 min-w-0 text-emerald-300">
+              <div className="flex items-center gap-2 min-w-0 text-white">
                 {uploadedScreen ? (
                   <img
                     src={uploadedScreen.previewUrl}
@@ -475,7 +475,7 @@ export function AssistantView({
                     }}
                     className={`w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left text-sm whitespace-nowrap cursor-pointer ${
                       screenMode !== "off"
-                        ? "bg-emerald-500/15 text-emerald-300"
+                        ? "bg-white/15 text-white"
                         : "text-zinc-100 hover:bg-white/8"
                     }`}
                   >
@@ -519,7 +519,7 @@ export function AssistantView({
                       }}
                       className={`w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left text-sm whitespace-nowrap cursor-pointer ${
                         userPhoto
-                          ? "text-emerald-300 hover:bg-white/8"
+                          ? "text-white hover:bg-white/8"
                           : "text-zinc-100 hover:bg-white/8"
                       }`}
                     >
@@ -566,7 +566,7 @@ export function AssistantView({
                         setIsPlusMenuOpen(false);
                         onClearUploadedScreen();
                       }}
-                      className="w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-left text-sm text-rose-300 hover:bg-white/8 whitespace-nowrap cursor-pointer"
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-left text-sm text-zinc-200 hover:bg-white/8 whitespace-nowrap cursor-pointer"
                     >
                       <X className="w-4 h-4 shrink-0" />
                       <span>Remove Photo</span>
@@ -584,7 +584,7 @@ export function AssistantView({
                 title="Screen share & photos"
                 className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${
                   screenMode !== "off" || uploadedScreen
-                    ? "bg-emerald-500/20 text-emerald-300"
+                    ? "bg-white/20 text-white"
                     : "text-zinc-200 hover:bg-white/10"
                 }`}
               >
@@ -621,7 +621,7 @@ export function AssistantView({
                 title={micActive ? "Mic on" : "Mic"}
                 className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${
                   micActive
-                    ? "bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30"
+                    ? "bg-white/20 text-white hover:bg-white/30"
                     : "text-zinc-200 hover:bg-white/10"
                 }`}
               >
@@ -638,7 +638,7 @@ export function AssistantView({
               onClick={onOpenLive}
               aria-label="Open Live voice mode"
               title="Live"
-              className="w-10 h-10 rounded-full bg-[#10b981] hover:bg-[#34d399] text-black flex items-center justify-center shrink-0 cursor-pointer"
+              className="w-10 h-10 rounded-full bg-white hover:bg-zinc-200 text-black flex items-center justify-center shrink-0 cursor-pointer"
             >
               <AudioLines className="w-5 h-5" />
             </button>

@@ -299,7 +299,7 @@ export function AccountMenu({
                 onClick={handleOpenApiKeyModal}
                 className="w-full px-3.5 py-2.5 text-left hover:bg-white/6 flex items-center gap-3 cursor-pointer transition-colors"
               >
-                <KeyRound className="w-4 h-4 text-[#10b981] shrink-0" />
+                <KeyRound className="w-4 h-4 text-white shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-zinc-100">
                     Gemini API Key
@@ -322,7 +322,7 @@ export function AccountMenu({
                 className="w-full px-3.5 py-2.5 text-left hover:bg-white/6 flex items-center gap-3 cursor-pointer transition-colors disabled:opacity-50"
               >
                 {chatClearedNotice ? (
-                  <Check className="w-4 h-4 text-[#10b981] shrink-0" />
+                  <Check className="w-4 h-4 text-white shrink-0" />
                 ) : (
                   <MessageSquareOff className="w-4 h-4 text-zinc-300 shrink-0" />
                 )}
@@ -339,10 +339,10 @@ export function AccountMenu({
                 type="button"
                 role="menuitem"
                 onClick={handleOpenClearMemoryModal}
-                className="w-full px-3.5 py-2.5 text-left hover:bg-rose-500/10 flex items-center gap-3 cursor-pointer transition-colors"
+                className="w-full px-3.5 py-2.5 text-left hover:bg-white/8 flex items-center gap-3 cursor-pointer transition-colors"
               >
-                <Trash2 className="w-4 h-4 text-rose-400 shrink-0" />
-                <span className="text-sm font-medium text-rose-200">
+                <Trash2 className="w-4 h-4 text-zinc-200 shrink-0" />
+                <span className="text-sm font-medium text-zinc-100">
                   Clear my memory
                 </span>
               </button>
@@ -370,7 +370,7 @@ export function AccountMenu({
       {(profileUpdatedNotice || keyUpdatedNotice || memoryClearedNotice) && (
         <div
           role="status"
-          className="fixed top-3 left-16 z-30 px-3.5 py-2 rounded-full bg-[#111111] border border-emerald-500/35 text-xs font-medium text-emerald-300 shadow-lg"
+          className="fixed top-3 left-16 z-30 px-3.5 py-2 rounded-full bg-[#111111] border border-white/25 text-xs font-medium text-white shadow-lg"
         >
           {profileUpdatedNotice
             ? `Profile updated (${username})`
@@ -390,7 +390,7 @@ export function AccountMenu({
         >
           <div className="w-full max-w-sm rounded-[24px] bg-[#111111] border border-white/12 p-6 space-y-4">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-400 shrink-0">
+              <div className="w-10 h-10 rounded-full bg-white/10 border border-white/25 flex items-center justify-center text-white shrink-0">
                 <UserRound className="w-5 h-5" />
               </div>
               <div className="min-w-0">
@@ -425,7 +425,7 @@ export function AccountMenu({
                   placeholder="Enter new username"
                   autoComplete="username"
                   maxLength={32}
-                  className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#1a1a1a] border border-white/12 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#10b981]"
+                  className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#1a1a1a] border border-white/12 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white"
                 />
               </div>
 
@@ -463,7 +463,7 @@ export function AccountMenu({
                   placeholder="Current password"
                   aria-label="Current password"
                   autoComplete="current-password"
-                  className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#1a1a1a] border border-white/12 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#10b981]"
+                  className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#1a1a1a] border border-white/12 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white"
                 />
 
                 <input
@@ -476,7 +476,7 @@ export function AccountMenu({
                   placeholder="New password"
                   aria-label="New password"
                   autoComplete="new-password"
-                  className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#1a1a1a] border border-white/12 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#10b981]"
+                  className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#1a1a1a] border border-white/12 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white"
                 />
 
                 {newPassword.length > 0 && (
@@ -490,13 +490,13 @@ export function AccountMenu({
                     placeholder="Confirm new password"
                     aria-label="Confirm new password"
                     autoComplete="new-password"
-                    className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#1a1a1a] border border-white/12 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#10b981]"
+                    className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#1a1a1a] border border-white/12 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white"
                   />
                 )}
               </div>
 
               {profileError && (
-                <p role="alert" className="text-xs text-rose-300">
+                <p role="alert" className="text-xs text-zinc-200">
                   {profileError}
                 </p>
               )}
@@ -515,7 +515,7 @@ export function AccountMenu({
                 type="button"
                 disabled={savingProfile}
                 onClick={() => void handleSaveProfile()}
-                className="flex-1 min-h-[42px] px-4 py-2 rounded-full bg-[#10b981] hover:bg-[#34d399] text-sm font-semibold text-black cursor-pointer disabled:opacity-60"
+                className="flex-1 min-h-[42px] px-4 py-2 rounded-full bg-white hover:bg-zinc-200 text-sm font-semibold text-black cursor-pointer disabled:opacity-60"
               >
                 {savingProfile ? "Saving..." : "Save changes"}
               </button>
@@ -534,7 +534,7 @@ export function AccountMenu({
         >
           <div className="w-full max-w-sm rounded-[24px] bg-[#111111] border border-white/12 p-6 space-y-4">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-400 shrink-0">
+              <div className="w-10 h-10 rounded-full bg-white/10 border border-white/25 flex items-center justify-center text-white shrink-0">
                 <KeyRound className="w-5 h-5" />
               </div>
               <div className="min-w-0">
@@ -566,7 +566,7 @@ export function AccountMenu({
                   autoComplete="off"
                   spellCheck={false}
                   autoFocus
-                  className="w-full min-h-[44px] pl-3.5 pr-11 py-2 rounded-2xl bg-[#1a1a1a] border border-white/12 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#10b981]"
+                  className="w-full min-h-[44px] pl-3.5 pr-11 py-2 rounded-2xl bg-[#1a1a1a] border border-white/12 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white"
                 />
                 <button
                   type="button"
@@ -588,7 +588,7 @@ export function AccountMenu({
                   href="https://aistudio.google.com/apikey"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-0.5 text-[#10b981] hover:text-[#34d399] underline underline-offset-2"
+                  className="inline-flex items-center gap-0.5 text-white hover:text-zinc-200 underline underline-offset-2"
                 >
                   <span>Google AI Studio</span>
                   <ExternalLink className="w-3 h-3 shrink-0" />
@@ -597,7 +597,7 @@ export function AccountMenu({
               </p>
 
               {keyError && (
-                <p role="alert" className="text-xs text-rose-300">
+                <p role="alert" className="text-xs text-zinc-200">
                   {keyError}
                 </p>
               )}
@@ -616,7 +616,7 @@ export function AccountMenu({
                 type="button"
                 disabled={savingKey}
                 onClick={() => void handleSaveApiKey()}
-                className="flex-1 min-h-[42px] px-4 py-2 rounded-full bg-[#10b981] hover:bg-[#34d399] text-sm font-semibold text-black cursor-pointer disabled:opacity-60"
+                className="flex-1 min-h-[42px] px-4 py-2 rounded-full bg-white hover:bg-zinc-200 text-sm font-semibold text-black cursor-pointer disabled:opacity-60"
               >
                 {savingKey ? "Saving..." : "Save key"}
               </button>
@@ -635,7 +635,7 @@ export function AccountMenu({
         >
           <div className="w-full max-w-sm rounded-[24px] bg-[#111111] border border-white/12 p-6 space-y-4">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-rose-500/15 border border-rose-500/35 flex items-center justify-center text-rose-400 shrink-0">
+              <div className="w-10 h-10 rounded-full bg-white/10 border border-white/25 flex items-center justify-center text-white shrink-0">
                 <Trash2 className="w-5 h-5" />
               </div>
               <h2
@@ -665,7 +665,7 @@ export function AccountMenu({
                 type="button"
                 disabled={clearingMemory}
                 onClick={() => void handleConfirmClearMemory()}
-                className="flex-1 min-h-[42px] px-4 py-2 rounded-full bg-rose-600 hover:bg-rose-500 text-sm font-semibold text-white cursor-pointer disabled:opacity-60"
+                className="flex-1 min-h-[42px] px-4 py-2 rounded-full bg-white hover:bg-zinc-200 text-sm font-semibold text-black cursor-pointer disabled:opacity-60"
               >
                 {clearingMemory ? "Clearing..." : "Confirm clear"}
               </button>

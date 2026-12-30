@@ -3716,7 +3716,7 @@ export default function App() {
           className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
         >
           <div className="w-full max-w-sm rounded-[24px] bg-[#111111] border border-white/12 p-6 text-center space-y-5">
-            <div className="mx-auto w-14 h-14 rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-400">
+            <div className="mx-auto w-14 h-14 rounded-full bg-white/10 border border-white/25 flex items-center justify-center text-white">
               {micPermissionModal.mode === "denied" ||
               micPermissionModal.mode === "unsupported" ? (
                 <MicOff className="w-6 h-6" />
@@ -3769,7 +3769,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void handleCopyAppLink()}
-                  className="w-full min-h-[42px] px-4 py-2 rounded-full bg-[#1c1c1e] hover:bg-[#27272a] border border-white/12 text-sm font-medium text-emerald-300 cursor-pointer"
+                  className="w-full min-h-[42px] px-4 py-2 rounded-full bg-[#1c1c1e] hover:bg-[#27272a] border border-white/12 text-sm font-medium text-white cursor-pointer"
                 >
                   {copiedAppLink ? "Link Copied!" : "Copy App Link"}
                 </button>
@@ -3790,7 +3790,7 @@ export default function App() {
                   type="button"
                   disabled={requestingMicPerm}
                   onClick={() => void handleGrantMicrophonePermission()}
-                  className="flex-1 min-h-[44px] px-4 py-2 rounded-full bg-[#10b981] hover:bg-[#34d399] text-sm font-semibold text-black cursor-pointer disabled:opacity-60"
+                  className="flex-1 min-h-[44px] px-4 py-2 rounded-full bg-white hover:bg-zinc-200 text-sm font-semibold text-black cursor-pointer disabled:opacity-60"
                 >
                   {requestingMicPerm
                     ? "Requesting..."

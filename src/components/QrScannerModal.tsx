@@ -292,7 +292,7 @@ export function QrScannerModal({ isOpen, onClose, onDecoded }: QrScannerModalPro
             )}
             {cameraError && (
               <div className="absolute inset-0 p-4 flex flex-col items-center justify-center text-center gap-2 text-xs text-slate-300">
-                <Camera className="w-6 h-6 text-amber-300" />
+                <Camera className="w-6 h-6 text-zinc-200" />
                 <p>{cameraError}</p>
               </div>
             )}
@@ -331,7 +331,7 @@ export function QrScannerModal({ isOpen, onClose, onDecoded }: QrScannerModalPro
             <button
               type="submit"
               disabled={!manualText.trim()}
-              className="min-h-[42px] px-4 py-1.5 rounded-2xl liquid-glass-accent hover:brightness-110 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+              className="min-h-[42px] px-4 py-1.5 rounded-2xl liquid-glass-accent hover:bg-zinc-200 disabled:opacity-40 text-xs font-medium text-black cursor-pointer"
             >
               Analyze
             </button>
