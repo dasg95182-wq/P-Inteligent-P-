@@ -5,7 +5,6 @@ import {
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
-  type TouchEvent,
   type WheelEvent,
 } from "react";
 import {
@@ -88,13 +87,64 @@ export function LiveVoiceScreen({
   const [showTranscript, setShowTranscript] = useState(false);
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [isDraggingOrb, setIsDraggingOrb] = useState(false);
+  const [viewport, setViewport] = useState<{ width: number; height: number }>(
+    () =>
+      typeof window !== "undefined"
+        ? { width: window.innerWidth, height: window.innerHeight }
+        : { width: 390, height: 844 }
+  );
+  const [bottomControlsHeight, setBottomControlsHeight] = useState(84);
   const plusMenuRef = useRef<HTMLDivElement | null>(null);
+  const bottomControlsRef = useRef<HTMLDivElement | null>(null);
   const screenFileInputRef = useRef<HTMLInputElement | null>(null);
   const transcriptScrollRef = useRef<HTMLDivElement | null>(null);
-  const touchStartYRef = useRef<number | null>(null);
   const dragStartYRef = useRef<number | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
   const didDragRef = useRef(false);
+
+  const DOCKED_ORB_SIZE = 68;
+  const DOCK_BOTTOM_GAP = 12;
+  const orbSize = Math.max(
+    180,
+    Math.min(viewport.width * 0.76, viewport.height * 0.68, 360)
+  );
+  const dockedScale = DOCKED_ORB_SIZE / orbSize;
+  const dockedTranslateY = Math.max(
+    0,
+    viewport.height / 2 -
+      bottomControlsHeight -
+      DOCK_BOTTOM_GAP -
+      DOCKED_ORB_SIZE / 2
+  );
+
+  useEffect(() => {
+    const updateViewport = () => {
+      const nextHeight = window.visualViewport?.height ?? window.innerHeight;
+      const nextWidth = window.visualViewport?.width ?? window.innerWidth;
+      setViewport({ width: nextWidth, height: nextHeight });
+    };
+    updateViewport();
+    window.addEventListener("resize", updateViewport);
+    window.visualViewport?.addEventListener("resize", updateViewport);
+    return () => {
+      window.removeEventListener("resize", updateViewport);
+      window.visualViewport?.removeEventListener("resize", updateViewport);
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = bottomControlsRef.current;
+    if (!el) return;
+    const measure = () => {
+      const h = el.getBoundingClientRect().height;
+      if (h > 0) setBottomControlsHeight(h);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [uploadedScreen, screenMode, attachedDocument, attachedWebpageUrl]);
 
   useEffect(() => {
     if (screenVideoRef.current) {
@@ -138,8 +188,12 @@ export function LiveVoiceScreen({
     };
   }, [isPlusMenuOpen]);
 
-  // Direct touch/pointer drag on the center circle pulls down to reveal text chat
-  const handleOrbPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+  // Drag DOWN on center orb moves it downward above the composer & reveals chat above.
+  // Drag UP (or scroll up / tap) on the docked orb brings it right back to full center.
+  const handleOrbPointerDown = (
+    e: ReactPointerEvent<HTMLElement>
+  ) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     if (activePointerIdRef.current !== null) return;
     activePointerIdRef.current = e.pointerId;
     dragStartYRef.current = e.clientY;
@@ -152,7 +206,7 @@ export function LiveVoiceScreen({
     }
   };
 
-  const handleOrbPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+  const handleOrbPointerMove = (e: ReactPointerEvent<HTMLElement>) => {
     if (
       activePointerIdRef.current !== e.pointerId ||
       dragStartYRef.current === null
@@ -164,15 +218,21 @@ export function LiveVoiceScreen({
       didDragRef.current = true;
     }
     if (!showTranscript) {
-      const rubber = deltaY > 0 ? Math.min(130, deltaY * 0.78) : 0;
-      setDragOffsetY(rubber);
+      const clamped =
+        deltaY >= 0
+          ? Math.min(dockedTranslateY, deltaY * 0.92)
+          : Math.max(-28, deltaY * 0.25);
+      setDragOffsetY(clamped);
     } else {
-      const rubber = deltaY < 0 ? Math.max(-44, deltaY * 0.45) : 0;
-      setDragOffsetY(rubber);
+      const clamped =
+        deltaY <= 0
+          ? Math.max(-dockedTranslateY, deltaY * 0.92)
+          : Math.min(18, deltaY * 0.2);
+      setDragOffsetY(clamped);
     }
   };
 
-  const finishOrbDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+  const finishOrbDrag = (e: ReactPointerEvent<HTMLElement>) => {
     if (
       activePointerIdRef.current !== e.pointerId ||
       dragStartYRef.current === null
@@ -197,32 +257,10 @@ export function LiveVoiceScreen({
     }
   };
 
-  const handleOrbAreaWheel = (e: WheelEvent<HTMLDivElement>) => {
+  const handleOrbAreaWheel = (e: WheelEvent<HTMLElement>) => {
     if (!showTranscript && e.deltaY > 20) {
       setShowTranscript(true);
     } else if (showTranscript && e.deltaY < -20) {
-      setShowTranscript(false);
-    }
-  };
-
-  const handleTranscriptWheel = (e: WheelEvent<HTMLDivElement>) => {
-    const el = transcriptScrollRef.current;
-    if (showTranscript && el && el.scrollTop <= 0 && e.deltaY < -30) {
-      setShowTranscript(false);
-    }
-  };
-
-  const handleTranscriptTouchStart = (e: TouchEvent<HTMLDivElement>) => {
-    touchStartYRef.current = e.touches[0]?.clientY ?? null;
-  };
-
-  const handleTranscriptTouchEnd = (e: TouchEvent<HTMLDivElement>) => {
-    const el = transcriptScrollRef.current;
-    if (touchStartYRef.current === null || !el) return;
-    const endY = e.changedTouches[0]?.clientY ?? touchStartYRef.current;
-    const deltaY = endY - touchStartYRef.current;
-    touchStartYRef.current = null;
-    if (el.scrollTop <= 4 && deltaY > 65) {
       setShowTranscript(false);
     }
   };
@@ -273,6 +311,16 @@ export function LiveVoiceScreen({
     ? [...messages, streamingMessage]
     : messages;
 
+  const baseTranslateY = showTranscript ? dockedTranslateY : 0;
+  const rawTranslateY = baseTranslateY + dragOffsetY;
+  const clampedProgress =
+    dockedTranslateY > 0
+      ? Math.max(0, Math.min(1, rawTranslateY / dockedTranslateY))
+      : showTranscript
+      ? 1
+      : 0;
+  const orbScale = 1 + (dockedScale - 1) * clampedProgress;
+
   return (
     <div className="fixed inset-0 z-40 bg-black flex flex-col justify-between overflow-hidden">
       {screenMode === "live" && (
@@ -285,79 +333,28 @@ export function LiveVoiceScreen({
         />
       )}
 
-      {/* Orb stage — exact geometric center on pure black background, zero text/logo/glow/graphics */}
+      {/* Full-screen drag backdrop when orb is centered */}
+      {!showTranscript && (
+        <div
+          onPointerDown={handleOrbPointerDown}
+          onPointerMove={handleOrbPointerMove}
+          onPointerUp={finishOrbDrag}
+          onPointerCancel={finishOrbDrag}
+          onWheel={handleOrbAreaWheel}
+          className="fixed inset-0 z-0 touch-none select-none cursor-grab active:cursor-grabbing"
+        />
+      )}
+
+      {/* Chat transcript appears ABOVE the docked orb */}
       <div
-        onPointerDown={handleOrbPointerDown}
-        onPointerMove={handleOrbPointerMove}
-        onPointerUp={finishOrbDrag}
-        onPointerCancel={finishOrbDrag}
-        onWheel={handleOrbAreaWheel}
-        className={`w-full flex flex-col items-center select-none touch-none ${
-          isDraggingOrb ? "" : "transition-all duration-300 ease-out"
-        } ${
+        ref={transcriptScrollRef}
+        className={`flex-1 overflow-y-auto px-4 pt-4 pb-2 min-h-0 relative z-10 bg-black overscroll-contain transition-opacity duration-300 ease-out ${
           showTranscript
-            ? "shrink-0 pt-4 pb-3 border-b border-white/10 bg-black/95 relative z-10"
-            : "fixed inset-0 justify-center items-center z-0"
+            ? "opacity-100 pointer-events-auto"
+            : "opacity-0 pointer-events-none"
         }`}
       >
-        <button
-          type="button"
-          onClick={() => {
-            if (didDragRef.current) {
-              didDragRef.current = false;
-              return;
-            }
-            if (showTranscript) setShowTranscript(false);
-          }}
-          aria-label={
-            showTranscript
-              ? "Return to full screen Live orb"
-              : "Philos Live voice orb"
-          }
-          style={{
-            transform:
-              dragOffsetY !== 0
-                ? `translate3d(0, ${dragOffsetY}px, 0) scale(${
-                    showTranscript
-                      ? 1
-                      : Math.max(0.76, 1 - dragOffsetY / 520)
-                  })`
-                : undefined,
-          }}
-          className={`flex items-center justify-center rounded-full overflow-hidden touch-none focus:outline-none ${
-            isDraggingOrb ? "" : "transition-all duration-300 ease-out"
-          } ${
-            showTranscript
-              ? "w-16 h-16 cursor-pointer"
-              : "w-[min(76vw,68vh,360px)] h-[min(76vw,68vh,360px)] cursor-grab active:cursor-grabbing"
-          }`}
-        >
-          <LiveFluidOrb
-            orbState={orbState}
-            energyRef={energyRef}
-            aiAnalyserRef={aiAnalyserRef}
-          />
-        </button>
-
-        {!showTranscript && errorMsg && (
-          <p
-            role="alert"
-            className="mt-4 px-4 py-2 rounded-2xl bg-white/8 border border-white/25 text-xs text-zinc-100 text-center max-w-sm"
-          >
-            {errorMsg}
-          </p>
-        )}
-      </div>
-
-      {/* Slide-in live conversation text messages (drag/scroll down on the orb) */}
-      {showTranscript && (
-        <div
-          ref={transcriptScrollRef}
-          onWheel={handleTranscriptWheel}
-          onTouchStart={handleTranscriptTouchStart}
-          onTouchEnd={handleTranscriptTouchEnd}
-          className="flex-1 overflow-y-auto px-4 py-4 min-h-0 relative z-10 bg-black"
-        >
+        {showTranscript && (
           <div className="max-w-3xl mx-auto space-y-4">
             {visibleMessages.length === 0 ? (
               <p className="text-center text-sm text-zinc-500 py-10">
@@ -411,11 +408,75 @@ export function LiveVoiceScreen({
               <p className="text-sm text-zinc-200 py-1">Editing your photo...</p>
             )}
           </div>
+        )}
+      </div>
+
+      {/* Reserved dock touch strip right above composer when transcript is open */}
+      {showTranscript && (
+        <div
+          onPointerDown={handleOrbPointerDown}
+          onPointerMove={handleOrbPointerMove}
+          onPointerUp={finishOrbDrag}
+          onPointerCancel={finishOrbDrag}
+          onWheel={handleOrbAreaWheel}
+          style={{ height: DOCKED_ORB_SIZE + DOCK_BOTTOM_GAP * 2 }}
+          className="relative z-10 w-full shrink-0 touch-none select-none cursor-grab active:cursor-grabbing"
+        />
+      )}
+
+      {/* Always-mounted GPU-transformed Live orb — glides DOWN above composer and back UP to center */}
+      <button
+        type="button"
+        onPointerDown={handleOrbPointerDown}
+        onPointerMove={handleOrbPointerMove}
+        onPointerUp={finishOrbDrag}
+        onPointerCancel={finishOrbDrag}
+        onWheel={handleOrbAreaWheel}
+        onClick={() => {
+          if (didDragRef.current) {
+            didDragRef.current = false;
+            return;
+          }
+          if (showTranscript) setShowTranscript(false);
+        }}
+        aria-label={
+          showTranscript
+            ? "Drag up or tap to return Live orb to center"
+            : "Philos Live voice orb — drag down to open chat"
+        }
+        style={{
+          width: orbSize,
+          height: orbSize,
+          transform: `translate3d(-50%, calc(-50% + ${rawTranslateY}px), 0) scale(${orbScale})`,
+          transition: isDraggingOrb
+            ? "none"
+            : "transform 380ms cubic-bezier(0.22, 1, 0.36, 1)",
+        }}
+        className="fixed left-1/2 top-1/2 z-20 flex items-center justify-center rounded-full overflow-hidden touch-none select-none focus:outline-none cursor-grab active:cursor-grabbing will-change-transform"
+      >
+        <LiveFluidOrb
+          orbState={orbState}
+          energyRef={energyRef}
+          aiAnalyserRef={aiAnalyserRef}
+        />
+      </button>
+
+      {!showTranscript && errorMsg && (
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-20 px-4 w-full flex justify-center pointer-events-none">
+          <p
+            role="alert"
+            className="px-4 py-2 rounded-2xl bg-white/8 border border-white/25 text-xs text-zinc-100 text-center max-w-sm"
+          >
+            {errorMsg}
+          </p>
         </div>
       )}
 
       {/* Minimal bottom controls adapted cleanly for pure black background */}
-      <div className="relative z-20 w-full max-w-3xl mx-auto px-3 sm:px-4 pb-safe pb-4 pt-2 shrink-0 mt-auto">
+      <div
+        ref={bottomControlsRef}
+        className="relative z-40 w-full max-w-3xl mx-auto px-3 sm:px-4 pb-safe pb-4 pt-2 shrink-0"
+      >
         {uploadedScreen && (
           <div className="mb-2 flex items-start gap-3 px-1">
             <div className="relative inline-block shrink-0">
