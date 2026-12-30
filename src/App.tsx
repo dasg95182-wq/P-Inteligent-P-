@@ -4,7 +4,6 @@ import { AssistantView } from "./components/AssistantView";
 import { LiveVoiceScreen } from "./components/LiveVoiceScreen";
 import { type EdgeVisualizerState } from "./components/EdgeRgbVisualizer";
 import { AccountMenu } from "./components/AccountMenu";
-import { QrScannerModal } from "./components/QrScannerModal";
 import { ServerWakeScreen, type ServerWakeState } from "./components/ServerWakeScreen";
 import { AuthScreen, type AuthUser } from "./components/AuthScreen";
 import { HUD_PALETTE_META, resolveHudPalettePhase } from "./utils/hudTheme";
@@ -30,7 +29,6 @@ import type {
   PeeStateResponse,
   PeeStatus,
   PhoneAction,
-  UserIdentityPhoto,
   VoiceEmotion,
 } from "./types/pee";
 
@@ -139,7 +137,7 @@ export default function App() {
   const [isSlowNetwork, setIsSlowNetwork] = useState<boolean>(() => detectSlowNetwork());
   const [activeTtsEngine, setActiveTtsEngine] = useState<"gemini" | "device_tts" | "elevenlabs">("gemini");
   const [heardHint, setHeardHint] = useState<string | null>(null);
-  const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
+  const [isEditingImage, setIsEditingImage] = useState(false);
   const [micPermissionModal, setMicPermissionModal] = useState<{
     mode: "prompt" | "denied" | "unsupported";
     target: "home" | "live";
@@ -160,7 +158,6 @@ export default function App() {
     text: string;
   } | null>(null);
   const [attachedWebpageUrl, setAttachedWebpageUrl] = useState<string | null>(null);
-  const [userPhoto, setUserPhoto] = useState<UserIdentityPhoto | null>(null);
 
   const isLowPowerActive =
     settings.lowPowerMode === "on" ||
@@ -415,8 +412,8 @@ export default function App() {
     setStreamingMessage(null);
     setActionLogs([]);
     setCustomCricketRules([]);
-    setUserPhoto(null);
     setUploadedScreen(null);
+    setIsEditingImage(false);
     setAttachedDocument(null);
     setAttachedWebpageUrl(null);
     setActiveTab("assistant");
@@ -495,7 +492,6 @@ export default function App() {
         setMessages(Array.isArray(data.messages) ? data.messages : []);
         setActionLogs(Array.isArray(data.actionLogs) ? data.actionLogs : []);
         if (data.settings) setSettings(data.settings);
-        setUserPhoto(data.userPhoto ?? null);
         setElevenLabsAvailable(Boolean(data.elevenLabsAvailable));
         if (data.ttsStatus) {
           setActiveTtsEngine(data.ttsStatus.ttsMode);
@@ -1655,56 +1651,6 @@ export default function App() {
     setUploadedScreen(null);
   }, []);
 
-  const handleSaveUserPhoto = useCallback(
-    async (file: File, name = "Goutam") => {
-      setErrorMsg(null);
-      try {
-        const { base64, mimeType } = await resizeImageFileToBase64(file, 512, 0.82);
-        const res = await authFetch("/api/pee/user-photo", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: name.trim() || "Goutam",
-            imageBase64: base64,
-            mimeType,
-          }),
-        });
-        const data = (await res.json()) as {
-          userPhoto?: UserIdentityPhoto | null;
-          memories?: MemoryItem[];
-          error?: string;
-        };
-        if (!res.ok) {
-          throw new Error(data.error || "Could not save your photo.");
-        }
-        if (data.userPhoto !== undefined) setUserPhoto(data.userPhoto ?? null);
-        if (Array.isArray(data.memories)) setMemories(data.memories);
-        const savedName = data.userPhoto?.name || name.trim() || "Goutam";
-        showHeardHint(
-          `${savedName} ki photo save ho gayi! Ab P aapko kisi bhi photo mein pehchan lega.`,
-          5000
-        );
-      } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : "Could not save your photo.");
-      }
-    },
-    [resizeImageFileToBase64, showHeardHint]
-  );
-
-  const handleDeleteUserPhoto = useCallback(async () => {
-    setErrorMsg(null);
-    const res = await authFetch("/api/pee/user-photo", { method: "DELETE" });
-    if (res.ok) {
-      const data = (await res.json()) as {
-        userPhoto?: UserIdentityPhoto | null;
-        memories?: MemoryItem[];
-      };
-      setUserPhoto(data.userPhoto ?? null);
-      if (Array.isArray(data.memories)) setMemories(data.memories);
-      showHeardHint("Saved user identity photo hata di gayi.", 3500);
-    }
-  }, [showHeardHint]);
-
   const handleSelectDocumentFile = useCallback((file: File) => {
     if (file.size > 512 * 1024) {
       setErrorMsg("Document size limit is 512 KB for safe reading.");
@@ -2009,14 +1955,11 @@ export default function App() {
       }
       updateStatus("thinking");
 
-      if (/\b(open|start|launch)?\s*(the\s+)?qr(\s+code)?\s*(scanner|scan)?\b|\bscan\s*(the\s+|a\s+|my\s+)?(qr|barcode)\b|qr\s*(स्कैन|खोल|चला)|स्कैनर\s*खोल/i.test(trimmedCommand)) {
-        setIsQrScannerOpen(true);
-      }
-
       try {
         const timezone =
           Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
         const screenFrame = captureCurrentScreenFrame();
+        const hadUploadedPhoto = Boolean(uploadedScreen);
         const res = await authFetch("/api/pee/chat", {
           method: "POST",
           headers: {
@@ -2028,7 +1971,7 @@ export default function App() {
             timezone,
             screenImageBase64: screenFrame?.base64,
             screenMimeType: screenFrame?.mimeType,
-            isUploadedPhoto: Boolean(uploadedScreen),
+            isUploadedPhoto: hadUploadedPhoto,
             documentName: attachedDocument?.name,
             documentText: attachedDocument?.text,
             webpageUrl: attachedWebpageUrl || undefined,
@@ -2041,9 +1984,6 @@ export default function App() {
           throw new Error(errData.error || "Philos could not reply right now.");
         }
 
-        if (uploadedScreen) {
-          setUploadedScreen(null);
-        }
         if (attachedDocument) {
           setAttachedDocument(null);
         }
@@ -2054,6 +1994,7 @@ export default function App() {
         let latestReplyText = "";
         let startedPcmStream = false;
         let audioFinalized = false;
+        let receivedImageEdit = false;
         await readNdjsonStream(res, {
           onAudioBatch: (chunks) => {
             enqueuePcmChunks(chunks);
@@ -2067,6 +2008,15 @@ export default function App() {
           onEvent: async (ev) => {
             if (ev.type === "error") {
               throw new Error(String(ev.error || "Philos could not reply right now."));
+            }
+            if (ev.type === "image_edit_start") {
+              receivedImageEdit = true;
+              setIsEditingImage(true);
+              clearStreamingDraft();
+              const userMessage = ev.userMessage as ChatMessage | undefined;
+              if (userMessage) {
+                setMessages((prev) => [...prev, userMessage]);
+              }
             }
             if (ev.type === "reply_start") {
               const userMessage = ev.userMessage as ChatMessage;
@@ -2090,20 +2040,38 @@ export default function App() {
               const peeMessage = ev.peeMessage as ChatMessage;
               latestReplyText = peeMessage.text;
               clearStreamingDraft();
+              if (ev.isImageEdit) {
+                receivedImageEdit = true;
+                setIsEditingImage(false);
+                if (
+                  typeof ev.editedImageBase64 === "string" &&
+                  ev.editedImageBase64 &&
+                  typeof ev.editedImageDataUrl === "string" &&
+                  ev.editedImageDataUrl
+                ) {
+                  setUploadedScreen({
+                    base64: ev.editedImageBase64,
+                    mimeType: String(ev.editedImageMimeType || "image/png"),
+                    previewUrl: ev.editedImageDataUrl,
+                  });
+                }
+              }
               setMessages((prev) => {
                 if (ev.type === "single") {
                   return [...prev, userMessage, peeMessage];
                 }
                 return [...prev, peeMessage];
               });
-              if (peeMessage.qrActionTriggered) {
-                setIsQrScannerOpen(true);
-              }
               if (Array.isArray(ev.memories)) setMemories(ev.memories as MemoryItem[]);
               if (Array.isArray(ev.actionLogs)) setActionLogs(ev.actionLogs as PhoneAction[]);
               if (ev.settings) setSettings(ev.settings as PeeSettings);
-              if (ev.userPhoto !== undefined) {
-                setUserPhoto((ev.userPhoto as UserIdentityPhoto | null) ?? null);
+            }
+            if (ev.type === "image_edit_done") {
+              audioFinalized = true;
+              setIsEditingImage(false);
+              if (isOnRef.current) {
+                updateStatus(micOpenRef.current ? "listening" : "idle");
+                resumeUnlimitedListeningRef.current();
               }
             }
             if (ev.type === "audio_done") {
@@ -2130,6 +2098,10 @@ export default function App() {
             }
           },
         });
+        if (hadUploadedPhoto && !receivedImageEdit) {
+          setUploadedScreen(null);
+        }
+        setIsEditingImage(false);
         if (!audioFinalized && isOnRef.current) {
           if (startedPcmStream) {
             finishPcmStream();
@@ -2139,6 +2111,7 @@ export default function App() {
           }
         }
       } catch (err) {
+        setIsEditingImage(false);
         clearStreamingDraft();
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
@@ -2168,6 +2141,7 @@ export default function App() {
     [
       attachedDocument,
       attachedWebpageUrl,
+      authFetch,
       captureCurrentScreenFrame,
       clearStreamingDraft,
       enqueuePcmChunks,
@@ -2184,138 +2158,6 @@ export default function App() {
     ]
   );
 
-  const handleQrDecoded = useCallback(
-    async (qrText: string) => {
-      setIsQrScannerOpen(false);
-      setErrorMsg(null);
-      unlockAudio();
-      stopSpeechOutput();
-      clearStreamingDraft();
-
-      if (streamAbortRef.current) {
-        streamAbortRef.current.abort();
-      }
-      const abortController = new AbortController();
-      streamAbortRef.current = abortController;
-
-      if (!isOnRef.current) {
-        setIsOn(true);
-        isOnRef.current = true;
-      }
-      updateStatus("thinking");
-
-      try {
-        const timezone =
-          Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
-        const res = await authFetch("/api/pee/qr-scan", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          signal: abortController.signal,
-          body: JSON.stringify({ qrText, timezone, stream: true }),
-        });
-        if (!res.ok) {
-          const errData = (await res.json()) as { error?: string };
-          throw new Error(errData.error || "Could not analyze QR code.");
-        }
-
-        let latestReplyText = "";
-        let startedPcmStream = false;
-        let audioFinalized = false;
-        await readNdjsonStream(res, {
-          onAudioBatch: (chunks) => {
-            enqueuePcmChunks(chunks);
-            if (!startedPcmStream) {
-              startedPcmStream = true;
-              updateStatus("speaking");
-            }
-          },
-          onEvent: async (ev) => {
-            if (ev.type === "error") {
-              throw new Error(String(ev.error || "Could not analyze QR code."));
-            }
-            if (ev.type === "reply_start") {
-              const userMessage = ev.userMessage as ChatMessage;
-              const peeMessageId = String(ev.peeMessageId);
-              setMessages((prev) => [...prev, userMessage]);
-              setStreamingMessage({
-                id: peeMessageId,
-                role: "pee",
-                text: "...",
-                timestamp: new Date().toISOString(),
-              });
-            }
-            if (ev.type === "delta") {
-              const peeMessageId = String(ev.peeMessageId);
-              const partialText = String(ev.text || "");
-              latestReplyText = partialText;
-              scheduleStreamingDelta(peeMessageId, partialText);
-            }
-            if (ev.type === "reply" || ev.type === "single") {
-              const userMessage = ev.userMessage as ChatMessage;
-              const peeMessage = ev.peeMessage as ChatMessage;
-              latestReplyText = peeMessage.text;
-              clearStreamingDraft();
-              setMessages((prev) => {
-                if (ev.type === "single") {
-                  return [...prev, userMessage, peeMessage];
-                }
-                return [...prev, peeMessage];
-              });
-              if (Array.isArray(ev.actionLogs)) setActionLogs(ev.actionLogs as PhoneAction[]);
-            }
-            if (ev.type === "audio_done") {
-              audioFinalized = true;
-              setActiveTtsEngine("gemini");
-              finishPcmStream(ev.ttsWarning as string | null | undefined);
-            }
-            if (ev.type === "audio" || ev.type === "single") {
-              audioFinalized = true;
-              await playMaleAudio(
-                latestReplyText,
-                ev.audioBase64 as string | null | undefined,
-                ev.audioMimeType as string | null | undefined,
-                ev.emotion as VoiceEmotion | undefined,
-                {
-                  allowFetch: false,
-                  warningMessage: ev.ttsWarning as string | null | undefined,
-                  ttsMode: ev.ttsMode as "gemini" | "elevenlabs" | "device_tts" | undefined,
-                }
-              );
-            }
-          },
-        });
-        if (!audioFinalized && isOnRef.current) {
-          if (startedPcmStream) {
-            finishPcmStream();
-          } else {
-            updateStatus("idle");
-            resumeUnlimitedListeningRef.current();
-          }
-        }
-      } catch (err) {
-        clearStreamingDraft();
-        if (err instanceof DOMException && err.name === "AbortError") {
-          return;
-        }
-        const msg = err instanceof Error ? err.message : "Failed to analyze QR code.";
-        setErrorMsg(msg);
-        updateStatus(isOnRef.current ? "idle" : "off");
-      }
-    },
-    [
-      clearStreamingDraft,
-      enqueuePcmChunks,
-      finishPcmStream,
-      playMaleAudio,
-      readNdjsonStream,
-      scheduleStreamingDelta,
-      stopSpeechOutput,
-      unlockAudio,
-      updateStatus,
-    ]
-  );
 
   const handleAnnounceIncomingMessage = useCallback(
     async (payload: { sender: string; appName: string; preview?: string }) => {
@@ -2548,6 +2390,7 @@ export default function App() {
           const timezone =
             Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
           const screenFrame = captureCurrentScreenFrame();
+          const hadUploadedPhoto = Boolean(uploadedScreen);
           const voiceStartAt = Date.now();
 
           let res: Response;
@@ -2564,7 +2407,7 @@ export default function App() {
                 timezone,
                 screenImageBase64: screenFrame?.base64,
                 screenMimeType: screenFrame?.mimeType,
-                isUploadedPhoto: Boolean(uploadedScreen),
+                isUploadedPhoto: hadUploadedPhoto,
                 lowBandwidth: isSlowNetworkRef.current,
                 stream: true,
               }),
@@ -2583,14 +2426,11 @@ export default function App() {
             throw new Error(errData.error || "Voice request failed.");
           }
 
-          if (uploadedScreen) {
-            setUploadedScreen(null);
-          }
-
           let latestReplyText = "";
           let startedPcmStream = false;
           let audioFinalized = false;
           let abortedOrIgnored = false;
+          let receivedImageEdit = false;
 
           await readNdjsonStream(res, {
             onAudioBatch: (chunks) => {
@@ -2621,17 +2461,18 @@ export default function App() {
                 muteMicWithCue();
                 return;
               }
+              if (ev.type === "image_edit_start") {
+                receivedImageEdit = true;
+                setIsEditingImage(true);
+                clearStreamingDraft();
+                const userMessage = ev.userMessage as ChatMessage | undefined;
+                if (userMessage) {
+                  setMessages((prev) => [...prev, userMessage]);
+                }
+              }
               if (ev.type === "reply_start") {
                 const userMessage = ev.userMessage as ChatMessage;
                 const peeMessageId = String(ev.peeMessageId);
-                if (
-                  userMessage?.text &&
-                  /\b(open|start|launch)?\s*(the\s+)?qr(\s+code)?\s*(scanner|scan)?\b|\bscan\s*(the\s+|a\s+|my\s+)?(qr|barcode)\b|(?:qr|क्यूआर|କ୍ୟୁଆର୍)\s*(?:स्कैन|खोल|चला|ସ୍କାନ୍|ଖୋଲ)|(?:स्कैनर|स्कैन)\s*(?:खोल|करो)/i.test(
-                    userMessage.text
-                  )
-                ) {
-                  setIsQrScannerOpen(true);
-                }
                 setMessages((prev) => [...prev, userMessage]);
                 setStreamingMessage({
                   id: peeMessageId,
@@ -2650,15 +2491,33 @@ export default function App() {
                 const peeMessage = ev.peeMessage as ChatMessage;
                 latestReplyText = peeMessage.text;
                 clearStreamingDraft();
-                setMessages((prev) => [...prev, peeMessage]);
-                if (peeMessage.qrActionTriggered) {
-                  setIsQrScannerOpen(true);
+                if (ev.isImageEdit) {
+                  receivedImageEdit = true;
+                  setIsEditingImage(false);
+                  if (
+                    typeof ev.editedImageBase64 === "string" &&
+                    ev.editedImageBase64 &&
+                    typeof ev.editedImageDataUrl === "string" &&
+                    ev.editedImageDataUrl
+                  ) {
+                    setUploadedScreen({
+                      base64: ev.editedImageBase64,
+                      mimeType: String(ev.editedImageMimeType || "image/png"),
+                      previewUrl: ev.editedImageDataUrl,
+                    });
+                  }
                 }
+                setMessages((prev) => [...prev, peeMessage]);
                 if (Array.isArray(ev.memories)) setMemories(ev.memories as MemoryItem[]);
                 if (Array.isArray(ev.actionLogs)) setActionLogs(ev.actionLogs as PhoneAction[]);
                 if (ev.settings) setSettings(ev.settings as PeeSettings);
-                if (ev.userPhoto !== undefined) {
-                  setUserPhoto((ev.userPhoto as UserIdentityPhoto | null) ?? null);
+              }
+              if (ev.type === "image_edit_done") {
+                audioFinalized = true;
+                setIsEditingImage(false);
+                if (isOnRef.current) {
+                  updateStatus(micOpenRef.current ? "listening" : "idle");
+                  resumeUnlimitedListeningRef.current();
                 }
               }
               if (ev.type === "audio_done") {
@@ -2685,6 +2544,11 @@ export default function App() {
               }
             },
           });
+
+          if (hadUploadedPhoto && !abortedOrIgnored && !receivedImageEdit) {
+            setUploadedScreen(null);
+          }
+          setIsEditingImage(false);
 
           if (!abortedOrIgnored && !audioFinalized && isOnRef.current) {
             if (startedPcmStream) {
@@ -2749,6 +2613,7 @@ export default function App() {
           }
         }
       } finally {
+        setIsEditingImage(false);
         utteranceInFlightRef.current = false;
       }
     },
@@ -3449,6 +3314,8 @@ export default function App() {
     const res = await authFetch("/api/pee/reset-chat", { method: "POST" });
     if (res.ok) {
       setMessages([]);
+      setUploadedScreen(null);
+      setIsEditingImage(false);
     }
   }, [authFetch]);
 
@@ -3545,7 +3412,8 @@ export default function App() {
       setMessages([]);
       setStreamingMessage(null);
       setActionLogs([]);
-      setUserPhoto(null);
+      setUploadedScreen(null);
+      setIsEditingImage(false);
       setCustomCricketRules([]);
       showHeardHint("Your personal memory has been cleared.", 3500);
     } else {
@@ -3561,7 +3429,8 @@ export default function App() {
       setStreamingMessage(null);
       setActionLogs([]);
       setCustomCricketRules([]);
-      setUserPhoto(null);
+      setUploadedScreen(null);
+      setIsEditingImage(false);
       setErrorMsg(null);
       cueAudioCacheRef.current = {};
       cuesPreloadedRef.current = false;
@@ -3665,11 +3534,9 @@ export default function App() {
           onToggleScreenShare={handleToggleScreenShare}
           onSelectScreenImage={handleSelectScreenImage}
           onClearUploadedScreen={handleClearUploadedScreen}
-          onOpenQrScanner={() => setIsQrScannerOpen(true)}
           attachedDocument={attachedDocument}
           attachedWebpageUrl={attachedWebpageUrl}
-          userPhoto={userPhoto}
-          onSaveUserPhoto={handleSaveUserPhoto}
+          isEditingImage={isEditingImage}
         />
       </main>
 
@@ -3689,7 +3556,7 @@ export default function App() {
           attachedDocument={attachedDocument}
           attachedWebpageUrl={attachedWebpageUrl}
           energyRef={visualizerEnergyRef}
-          userPhoto={userPhoto}
+          isEditingImage={isEditingImage}
           onToggleMicMute={handleToggleLiveMicMute}
           onClose={() => void handleCloseLive()}
           onSendMessage={handleSendMessage}
@@ -3697,16 +3564,8 @@ export default function App() {
           onToggleScreenShare={handleToggleScreenShare}
           onSelectScreenImage={handleSelectScreenImage}
           onClearUploadedScreen={handleClearUploadedScreen}
-          onOpenQrScanner={() => setIsQrScannerOpen(true)}
-          onSaveUserPhoto={handleSaveUserPhoto}
         />
       )}
-
-      <QrScannerModal
-        isOpen={isQrScannerOpen}
-        onClose={() => setIsQrScannerOpen(false)}
-        onDecoded={(qrText) => void handleQrDecoded(qrText)}
-      />
 
       {micPermissionModal && (
         <div

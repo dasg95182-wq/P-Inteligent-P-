@@ -10,24 +10,21 @@ import {
 } from "react";
 import {
   ArrowUp,
-  Camera,
   ImagePlus,
   Mic,
   MicOff,
   Monitor,
   MonitorOff,
   Plus,
-  UserCheck,
-  UserPlus,
   Volume2,
   X,
 } from "lucide-react";
+import { EditedImageCard } from "./EditedImageCard";
 import type { EdgeVisualizerState } from "./EdgeRgbVisualizer";
 import type {
   ChatMessage,
   PeeSettings,
   PeeStatus,
-  UserIdentityPhoto,
   VoiceEmotion,
 } from "../types/pee";
 
@@ -50,7 +47,7 @@ interface LiveVoiceScreenProps {
   attachedDocument?: { name: string; text: string } | null;
   attachedWebpageUrl?: string | null;
   energyRef: RefObject<EdgeVisualizerState>;
-  userPhoto?: UserIdentityPhoto | null;
+  isEditingImage?: boolean;
   onToggleMicMute: () => void;
   onClose: () => void;
   onSendMessage: (text: string) => Promise<void>;
@@ -58,8 +55,6 @@ interface LiveVoiceScreenProps {
   onToggleScreenShare: () => Promise<void>;
   onSelectScreenImage: (file: File) => void;
   onClearUploadedScreen: () => void;
-  onOpenQrScanner: () => void;
-  onSaveUserPhoto?: (file: File, name?: string) => Promise<void>;
 }
 
 export function LiveVoiceScreen({
@@ -77,7 +72,7 @@ export function LiveVoiceScreen({
   attachedDocument = null,
   attachedWebpageUrl = null,
   energyRef,
-  userPhoto = null,
+  isEditingImage = false,
   onToggleMicMute,
   onClose,
   onSendMessage,
@@ -85,8 +80,6 @@ export function LiveVoiceScreen({
   onToggleScreenShare,
   onSelectScreenImage,
   onClearUploadedScreen,
-  onOpenQrScanner,
-  onSaveUserPhoto,
 }: LiveVoiceScreenProps) {
   const [inputText, setInputText] = useState("");
   const [isPlusMenuOpen, setIsPlusMenuOpen] = useState(false);
@@ -96,7 +89,6 @@ export function LiveVoiceScreen({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const plusMenuRef = useRef<HTMLDivElement | null>(null);
   const screenFileInputRef = useRef<HTMLInputElement | null>(null);
-  const identityFileInputRef = useRef<HTMLInputElement | null>(null);
   const transcriptScrollRef = useRef<HTMLDivElement | null>(null);
   const touchStartYRef = useRef<number | null>(null);
   const dragStartYRef = useRef<number | null>(null);
@@ -123,11 +115,17 @@ export function LiveVoiceScreen({
   }, [screenStream, screenVideoRef]);
 
   useEffect(() => {
+    if (isEditingImage) {
+      setShowTranscript(true);
+    }
+  }, [isEditingImage]);
+
+  useEffect(() => {
     if (showTranscript && transcriptScrollRef.current) {
       transcriptScrollRef.current.scrollTop =
         transcriptScrollRef.current.scrollHeight;
     }
-  }, [messages.length, showTranscript, streamingMessage?.text]);
+  }, [messages.length, showTranscript, streamingMessage?.text, isEditingImage]);
 
   useEffect(() => {
     if (!isPlusMenuOpen) return;
@@ -512,10 +510,10 @@ export function LiveVoiceScreen({
       inputText.trim() ||
       (uploadedScreen
         ? settings.language === "or"
-          ? "ଏହି ଫଟୋ ବିଷୟରେ ବିସ୍ତାରରେ କୁହ ଏବଂ ଏଥିରେ କିଏ ଅଛନ୍ତି ଚିହ୍ନଟ କର।"
+          ? "ଏହି ଫଟୋ ବିଷୟରେ ବିସ୍ତାରରେ କୁହ।"
           : settings.language === "hi"
-          ? "इस फोटो के बारे में विस्तार से बताओ और पहचानो कि इसमें कौन है।"
-          : "Describe this photo in detail and check who is in it."
+          ? "इस फोटो के बारे में विस्तार से बताओ।"
+          : "Describe this photo in detail."
         : settings.language === "or"
         ? "ଏହାକୁ ପଢ଼ି ଏହାର ମୁଖ୍ୟ କଥା ସରଳ ଭାଷାରେ କୁହ।"
         : settings.language === "hi"
@@ -605,7 +603,13 @@ export function LiveVoiceScreen({
           <canvas ref={canvasRef} className="w-full h-full block pointer-events-none" />
         </button>
 
-        {!showTranscript && heardHint && (
+        {!showTranscript && isEditingImage && (
+          <p className="mt-4 text-xs text-zinc-200 text-center">
+            Editing your photo...
+          </p>
+        )}
+
+        {!showTranscript && !isEditingImage && heardHint && (
           <p className="mt-4 text-xs text-zinc-400 text-center max-w-sm truncate">
             {heardHint}
           </p>
@@ -643,31 +647,40 @@ export function LiveVoiceScreen({
                     key={msg.id}
                     className={`flex ${isUser ? "justify-end" : "justify-start"}`}
                   >
-                    <div
-                      className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
-                        isUser
-                          ? "bg-[#1f1f22] text-white"
-                          : "bg-transparent text-zinc-100 border border-white/10"
-                      }`}
-                    >
-                      <p className="whitespace-pre-wrap break-words">
-                        {msg.text}
-                      </p>
-                      {!isUser && onReplayVoice && msg.text && !streamingMessage && (
-                        <button
-                          type="button"
-                          onClick={() => onReplayVoice(msg.text, msg.emotion)}
-                          aria-label="Replay voice reply"
-                          className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-zinc-300 hover:text-white cursor-pointer"
-                        >
-                          <Volume2 className="w-3 h-3" />
-                          <span>Play</span>
-                        </button>
-                      )}
-                    </div>
+                      <div
+                        className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed space-y-2 ${
+                          isUser
+                            ? "bg-[#1f1f22] text-white"
+                            : "bg-transparent text-zinc-100 border border-white/10"
+                        }`}
+                      >
+                        {!isUser && msg.editedImageDataUrl && (
+                          <EditedImageCard
+                            dataUrl={msg.editedImageDataUrl}
+                            mimeType={msg.editedImageMimeType}
+                          />
+                        )}
+                        <p className="whitespace-pre-wrap break-words">
+                          {msg.text}
+                        </p>
+                        {!isUser && onReplayVoice && msg.text && !msg.isImageEditError && !streamingMessage && (
+                          <button
+                            type="button"
+                            onClick={() => onReplayVoice(msg.text, msg.emotion)}
+                            aria-label="Replay voice reply"
+                            className="mt-1 inline-flex items-center gap-1 text-[11px] text-zinc-300 hover:text-white cursor-pointer"
+                          >
+                            <Volume2 className="w-3 h-3" />
+                            <span>Play</span>
+                          </button>
+                        )}
+                      </div>
                   </div>
                 );
               })
+            )}
+            {isEditingImage && (
+              <p className="text-sm text-zinc-200 py-1">Editing your photo...</p>
             )}
           </div>
         </div>
@@ -675,21 +688,33 @@ export function LiveVoiceScreen({
 
       {/* Bottom: Rounded ChatGPT-style box with +, Ask Philos, mic mute, and white round X */}
       <div className="w-full max-w-3xl mx-auto px-3 sm:px-4 pb-safe pb-4 pt-2 shrink-0 bg-black">
-        {(screenMode !== "off" ||
-          uploadedScreen ||
-          attachedDocument ||
-          attachedWebpageUrl) && (
+        {uploadedScreen && (
+          <div className="mb-2 flex items-start gap-3 px-1">
+            <div className="relative inline-block shrink-0">
+              <img
+                src={uploadedScreen.previewUrl}
+                alt="Selected photo preview"
+                className="w-16 h-16 rounded-xl object-cover border border-white/20 bg-[#141414]"
+              />
+              <button
+                type="button"
+                onClick={onClearUploadedScreen}
+                aria-label="Remove attached photo"
+                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-white text-black hover:bg-zinc-200 flex items-center justify-center shadow cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+            <p className="text-xs text-zinc-400 pt-2">
+              Speak or type what to change in this photo, or ask a question about it.
+            </p>
+          </div>
+        )}
+
+        {(screenMode !== "off" || attachedDocument || attachedWebpageUrl) && (
           <div className="mb-2 px-3.5 py-2 rounded-2xl bg-[#171717] border border-white/10 flex items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2 min-w-0 text-white">
-              {uploadedScreen ? (
-                <img
-                  src={uploadedScreen.previewUrl}
-                  alt="Attached preview"
-                  className="w-6 h-6 rounded-md object-cover border border-white/15 shrink-0"
-                />
-              ) : (
-                <Monitor className="w-4 h-4 shrink-0" />
-              )}
+              <Monitor className="w-4 h-4 shrink-0" />
               <span className="truncate">
                 {[
                   screenMode === "live"
@@ -697,7 +722,6 @@ export function LiveVoiceScreen({
                     : screenMode === "hud"
                     ? "HUD share active"
                     : null,
-                  uploadedScreen ? "Photo attached" : null,
                   attachedDocument ? attachedDocument.name : null,
                   attachedWebpageUrl ? "Webpage attached" : null,
                 ]
@@ -713,16 +737,6 @@ export function LiveVoiceScreen({
                   className="min-h-[30px] px-2.5 rounded-full text-[11px] font-medium text-zinc-200 hover:bg-white/10 cursor-pointer"
                 >
                   Stop Share
-                </button>
-              )}
-              {uploadedScreen && (
-                <button
-                  type="button"
-                  onClick={onClearUploadedScreen}
-                  aria-label="Remove attached photo"
-                  className="w-7 h-7 rounded-full text-zinc-300 hover:bg-white/10 flex items-center justify-center cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
@@ -743,19 +757,6 @@ export function LiveVoiceScreen({
                 const file = e.target.files?.[0];
                 if (file) {
                   onSelectScreenImage(file);
-                }
-                e.target.value = "";
-              }}
-            />
-            <input
-              ref={identityFileInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file && onSaveUserPhoto) {
-                  void onSaveUserPhoto(file, userPhoto?.name || "Me");
                 }
                 e.target.value = "";
               }}
@@ -807,70 +808,6 @@ export function LiveVoiceScreen({
                   <ImagePlus className="w-4 h-4 shrink-0 text-zinc-300" />
                   <span>Upload Photo</span>
                 </button>
-
-                {onSaveUserPhoto && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsPlusMenuOpen(false);
-                      identityFileInputRef.current?.click();
-                    }}
-                    className={`w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left text-sm whitespace-nowrap cursor-pointer ${
-                      userPhoto
-                        ? "text-white hover:bg-white/8"
-                        : "text-zinc-100 hover:bg-white/8"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      {userPhoto ? (
-                        <UserCheck className="w-4 h-4 shrink-0" />
-                      ) : (
-                        <UserPlus className="w-4 h-4 shrink-0 text-zinc-300" />
-                      )}
-                      <span className="truncate">
-                        {userPhoto
-                          ? `Update My Photo (${userPhoto.name})`
-                          : "Save My Photo"}
-                      </span>
-                    </span>
-                    {userPhoto && (
-                      <img
-                        src={`data:${userPhoto.mimeType};base64,${userPhoto.imageBase64}`}
-                        alt={userPhoto.name}
-                        className="w-5 h-5 rounded-full object-cover ring-1 ring-white/25 shrink-0"
-                      />
-                    )}
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setIsPlusMenuOpen(false);
-                    onOpenQrScanner();
-                  }}
-                  className="w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-left text-sm text-zinc-100 hover:bg-white/8 whitespace-nowrap cursor-pointer"
-                >
-                  <Camera className="w-4 h-4 shrink-0 text-zinc-300" />
-                  <span>Scan QR Code</span>
-                </button>
-
-                {uploadedScreen && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsPlusMenuOpen(false);
-                      onClearUploadedScreen();
-                    }}
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center gap-2.5 text-left text-sm text-zinc-200 hover:bg-white/8 whitespace-nowrap cursor-pointer"
-                  >
-                    <X className="w-4 h-4 shrink-0" />
-                    <span>Remove Photo</span>
-                  </button>
-                )}
               </div>
             )}
 

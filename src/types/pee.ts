@@ -77,8 +77,7 @@ export type SuggestedActionKind =
   | "save_memory"
   | "play_media"
   | "call"
-  | "open_maps"
-  | "scan_qr";
+  | "open_maps";
 
 export interface SuggestedAction {
   id: string;
@@ -115,8 +114,11 @@ export interface ChatMessage {
   actions?: PhoneAction[];
   memorySaved?: string[];
   suggestedActions?: SuggestedAction[];
-  qrPayload?: string;
-  qrActionTriggered?: boolean;
+  editedImageId?: string;
+  editedImageMimeType?: string;
+  editedImageDataUrl?: string;
+  userImageDataUrl?: string;
+  isImageEditError?: boolean;
 }
 
 export interface PeeSettings {
@@ -135,19 +137,11 @@ export interface PeeSettings {
   timezone?: string;
 }
 
-export interface UserIdentityPhoto {
-  name: string;
-  imageBase64: string;
-  mimeType: string;
-  updatedAt: string;
-}
-
 export interface PeeStateResponse {
   memories: MemoryItem[];
   messages: ChatMessage[];
   actionLogs: PhoneAction[];
   settings: PeeSettings;
-  userPhoto?: UserIdentityPhoto | null;
   customCricketRules?: CustomCricketRule[];
   elevenLabsAvailable?: boolean;
   ttsStatus?: {

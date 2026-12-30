@@ -31,7 +31,6 @@ import type {
   PeeSettings,
   PeeStatus,
   PhoneAction,
-  UserIdentityPhoto,
 } from "../types/pee";
 
 export type SettingsSection = "general" | "memory" | "apps" | "cricket" | "android";
@@ -62,9 +61,6 @@ interface SettingsViewProps {
   memories: MemoryItem[];
   onAddMemory: (fact: string, category: MemoryCategory | "auto") => Promise<void>;
   onDeleteMemory: (id: string) => Promise<void>;
-  userPhoto: UserIdentityPhoto | null;
-  onSaveUserPhoto: (file: File, name?: string) => Promise<void>;
-  onDeleteUserPhoto: () => Promise<void>;
   actionLogs: PhoneAction[];
   onTriggerApp: (payload: {
     appName: string;
@@ -148,9 +144,6 @@ export function SettingsView({
   memories,
   onAddMemory,
   onDeleteMemory,
-  userPhoto,
-  onSaveUserPhoto,
-  onDeleteUserPhoto,
   actionLogs,
   onTriggerApp,
   customCricketRules,
@@ -291,9 +284,6 @@ export function SettingsView({
             memories={memories}
             onAddMemory={onAddMemory}
             onDeleteMemory={onDeleteMemory}
-            userPhoto={userPhoto}
-            onSaveUserPhoto={onSaveUserPhoto}
-            onDeleteUserPhoto={onDeleteUserPhoto}
           />
         )}
 
