@@ -3556,6 +3556,7 @@ export default function App() {
           attachedDocument={attachedDocument}
           attachedWebpageUrl={attachedWebpageUrl}
           energyRef={visualizerEnergyRef}
+          aiAnalyserRef={aiAnalyserRef}
           isEditingImage={isEditingImage}
           onToggleMicMute={handleToggleLiveMicMute}
           onClose={() => void handleCloseLive()}
