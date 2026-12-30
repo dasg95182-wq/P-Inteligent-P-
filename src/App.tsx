@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, MicOff, Settings } from "lucide-react";
+import { Mic, MicOff } from "lucide-react";
 import { AssistantView } from "./components/AssistantView";
 import { LiveVoiceScreen } from "./components/LiveVoiceScreen";
 import { type EdgeVisualizerState } from "./components/EdgeRgbVisualizer";
-import { SettingsView } from "./components/SettingsView";
+import { AccountMenu } from "./components/AccountMenu";
 import { QrScannerModal } from "./components/QrScannerModal";
 import { ServerWakeScreen, type ServerWakeState } from "./components/ServerWakeScreen";
 import { AuthScreen, type AuthUser } from "./components/AuthScreen";
@@ -3601,90 +3601,47 @@ export default function App() {
 
   return (
     <div className="relative min-h-dvh bg-black text-[#f4f4f5]">
-      {/* Single small round Settings button in top-right corner */}
-      {!isSettingsOpen && !isLiveOpen && (
-        <button
-          type="button"
-          onClick={() => setIsSettingsOpen(true)}
-          aria-label="Open Settings"
-          title="Settings"
-          className="fixed top-3 right-3 z-30 w-10 h-10 rounded-full bg-[#171717] hover:bg-[#242424] border border-white/12 text-zinc-200 hover:text-white flex items-center justify-center cursor-pointer"
-        >
-          <Settings className="w-[18px] h-[18px]" />
-        </button>
-      )}
-
-      {!isSettingsOpen ? (
-        <main className="relative z-10 w-full min-h-dvh bg-black">
-          <AssistantView
-            isOn={isOn}
-            isMicOpen={isMicOpen}
-            status={status}
-            messages={messages}
-            streamingMessage={streamingMessage}
-            settings={settings}
-            heardHint={heardHint}
-            errorMsg={errorMsg}
-            screenMode={screenMode}
-            screenStream={screenStream}
-            screenVideoRef={screenVideoRef}
-            uploadedScreen={uploadedScreen}
-            onToggleMic={() => void handleToggleHomeMic()}
-            onOpenLive={() => void handleOpenLive()}
-            onSendMessage={handleSendMessage}
-            onReplayVoice={handleReplayVoice}
-            onToggleScreenShare={handleToggleScreenShare}
-            onSelectScreenImage={handleSelectScreenImage}
-            onClearUploadedScreen={handleClearUploadedScreen}
-            onOpenQrScanner={() => setIsQrScannerOpen(true)}
-            attachedDocument={attachedDocument}
-            attachedWebpageUrl={attachedWebpageUrl}
-            userPhoto={userPhoto}
-            onSaveUserPhoto={handleSaveUserPhoto}
-          />
-        </main>
-      ) : (
-        <SettingsView
-          settings={settings}
-          hudPhase={hudPhase}
-          status={status}
-          elevenLabsAvailable={elevenLabsAvailable}
-          isLowPowerActive={isLowPowerActive}
-          batteryLevel={batteryLevel}
-          isCharging={isCharging}
-          onUpdateSettings={handleUpdateSettings}
-          onAnnounceIncomingMessage={handleAnnounceIncomingMessage}
-          onTestLowBatteryAlert={() => handleTriggerLowBatteryAlert(14)}
+      {/* Top-left 3-dot menu with Gemini API key, Clear chat, Clear my memory, and Log out */}
+      {!isLiveOpen && (
+        <AccountMenu
           username={authUser.username}
           hasApiKey={authUser.hasApiKey}
           maskedApiKey={authUser.maskedApiKey}
           onUpdateApiKey={handleUpdateApiKey}
+          onResetChat={handleResetChat}
           onClearMemory={handleClearMemory}
           onLogout={handleLogout}
-          onResetChat={handleResetChat}
-          onClose={() => {
-            setIsSettingsOpen(false);
-            setActiveTab("assistant");
-          }}
-          memories={memories}
-          onAddMemory={handleAddMemory}
-          onDeleteMemory={handleDeleteMemory}
-          userPhoto={userPhoto}
-          onSaveUserPhoto={handleSaveUserPhoto}
-          onDeleteUserPhoto={handleDeleteUserPhoto}
-          actionLogs={actionLogs}
-          onTriggerApp={handleTriggerApp}
-          customCricketRules={customCricketRules}
-          onAddCustomCricketRule={handleAddCustomCricketRule}
-          onDeleteCustomCricketRule={handleDeleteCustomCricketRule}
-          onPlayVoice={(text) => handleReplayVoice(text, "warm")}
-          onAskPi={(prompt) => {
-            setIsSettingsOpen(false);
-            setActiveTab("assistant");
-            void handleSendMessage(prompt);
-          }}
         />
       )}
+
+      <main className="relative z-10 w-full min-h-dvh bg-black">
+        <AssistantView
+          isOn={isOn}
+          isMicOpen={isMicOpen}
+          status={status}
+          messages={messages}
+          streamingMessage={streamingMessage}
+          settings={settings}
+          heardHint={heardHint}
+          errorMsg={errorMsg}
+          screenMode={screenMode}
+          screenStream={screenStream}
+          screenVideoRef={screenVideoRef}
+          uploadedScreen={uploadedScreen}
+          onToggleMic={() => void handleToggleHomeMic()}
+          onOpenLive={() => void handleOpenLive()}
+          onSendMessage={handleSendMessage}
+          onReplayVoice={handleReplayVoice}
+          onToggleScreenShare={handleToggleScreenShare}
+          onSelectScreenImage={handleSelectScreenImage}
+          onClearUploadedScreen={handleClearUploadedScreen}
+          onOpenQrScanner={() => setIsQrScannerOpen(true)}
+          attachedDocument={attachedDocument}
+          attachedWebpageUrl={attachedWebpageUrl}
+          userPhoto={userPhoto}
+          onSaveUserPhoto={handleSaveUserPhoto}
+        />
+      </main>
 
       {isLiveOpen && (
         <LiveVoiceScreen

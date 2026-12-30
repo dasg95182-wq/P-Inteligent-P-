@@ -309,9 +309,9 @@ export function AssistantView({
           {messages.length === 0 && !streamingMessage ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center py-12 px-4">
               <img
-                src="/assets/aistudio/file_00000000aee88208983f1987ed72d2d0_a0d1ed67.png"
+                src="/assets/philos-logo-white.png"
                 alt="Philos Logo"
-                className="w-20 h-20 rounded-2xl object-cover ring-1 ring-white/15 mb-4"
+                className="w-24 h-24 object-contain mb-3"
               />
               <h1 className="font-display text-2xl font-semibold text-white tracking-tight">
                 Ask Philos

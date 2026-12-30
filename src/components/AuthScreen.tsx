@@ -121,9 +121,9 @@ export function AuthScreen({
       <div className="relative z-10 w-full max-w-md rounded-[28px] liquid-glass p-6 sm:p-8 space-y-6">
         <div className="flex flex-col items-center text-center space-y-3">
           <img
-            src="/assets/aistudio/file_00000000aee88208983f1987ed72d2d0_a0d1ed67.png"
+            src="/assets/philos-logo-white.png"
             alt="Philos Logo"
-            className="w-16 h-16 rounded-2xl object-cover ring-1 ring-white/20 shadow-lg"
+            className="w-20 h-20 object-contain"
           />
           <div>
             <h1 className="font-display text-2xl font-semibold text-white">

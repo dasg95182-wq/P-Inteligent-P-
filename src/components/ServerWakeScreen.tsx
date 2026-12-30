@@ -35,16 +35,14 @@ export function ServerWakeScreen({ state, onRetry }: ServerWakeScreenProps) {
           />
           <div
             aria-hidden="true"
-            className={`relative rounded-[26%] p-1 ${
-              isWaking
-                ? "bg-gradient-to-tr from-emerald-400/50 via-teal-300/40 to-sky-400/50 animate-orb-breathe"
-                : "bg-white/10"
+            className={`relative flex items-center justify-center ${
+              isWaking ? "animate-orb-breathe" : ""
             }`}
           >
             <img
-              src="/assets/aistudio/file_00000000aee88208983f1987ed72d2d0_a0d1ed67.png"
+              src="/assets/philos-logo-white.png"
               alt="Philos Logo"
-              className="w-20 h-20 rounded-[22%] object-cover ring-1 ring-white/20 shadow-lg"
+              className="w-24 h-24 object-contain"
             />
           </div>
         </div>
